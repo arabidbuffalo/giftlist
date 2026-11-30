@@ -1,6 +1,6 @@
 const $ = (s, el = document) => el.querySelector(s);
 // state.admin = "the signed-in person owns the list on screen" (edit controls show only then)
-const state = { items: [], admin: false, editing: null, me: null, owner: null, site: "Wishlists", theme: "auto" };
+const state = { items: [], admin: false, editing: null, me: null, owner: null, site: "Wishlists", theme: "auto", emailReset: false };
 
 async function api(path, opts = {}) {
   const r = await fetch(path, {
@@ -215,9 +215,27 @@ document.addEventListener("click", e => {
 addEventListener("popstate", route);
 
 function route() {
+  if (location.pathname === "/reset") return showReset();
   const m = location.pathname.match(/^\/u\/([^/]+)/);
   return m ? showList(decodeURIComponent(m[1])) : showLanding();
 }
+
+function showOnly(id) { for (const v of ["landing", "listView", "resetView"]) $("#" + v).hidden = v !== id; }
+
+async function showReset() {
+  showOnly("resetView"); setHeader(false); applyTheme(state.theme, state.site);
+  const token = new URLSearchParams(location.search).get("token") || "";
+  const ok = token && (await api(`/api/password/reset/${encodeURIComponent(token)}`)).valid;
+  $("#resetForm").hidden = !ok; $("#resetBad").hidden = ok;
+}
+$("#resetForm").addEventListener("submit", async e => {
+  e.preventDefault(); const f = e.target, err = $(".status", f);
+  const token = new URLSearchParams(location.search).get("token") || "";
+  try {
+    const r = await api("/api/password/reset", { method: "POST", body: { token, password: f.password.value } });
+    state.me = r.user; f.reset(); go(`/u/${r.user.username}`);
+  } catch (x) { err.hidden = false; err.textContent = x.message; }
+});
 
 function setHeader(onList) {
   const me = state.me, mine = me && state.owner && state.owner.username === me.username;
@@ -232,7 +250,7 @@ function setHeader(onList) {
 async function showLanding() {
   state.owner = null; state.admin = false;
   document.body.classList.remove("admin");
-  $("#landing").hidden = false; $("#listView").hidden = true;
+  showOnly("landing");
   setHeader(false);
   applyTheme(state.theme, state.site); document.title = state.site;
   $("#authPanel").hidden = !!state.me; $("#signedInPanel").hidden = !state.me;
@@ -245,7 +263,7 @@ async function showLanding() {
 }
 
 async function showList(username) {
-  $("#landing").hidden = true; $("#listView").hidden = false; setStatus("");
+  showOnly("listView"); setStatus("");
   let data;
   try { data = await api(`/api/lists/${encodeURIComponent(username)}`); }
   catch (err) {
@@ -257,18 +275,32 @@ async function showList(username) {
   state.owner = data.owner; state.admin = data.is_owner; state.items = data.items;
   document.body.classList.toggle("admin", state.admin);
   const title = `${possessive(data.owner.display_name)} Wishlist`;
-  applyTheme(state.theme, title); document.title = title;
+  applyTheme(state.theme, title, data.owner.birthday_month); document.title = title;
   setHeader(true);
   render();
 }
 
 async function load() { if (state.owner) await showList(state.owner.username); }
 
-// sign in / create account
-document.querySelectorAll("[data-tab]").forEach(t => t.addEventListener("click", () => {
-  document.querySelectorAll("[data-tab]").forEach(x => x.setAttribute("aria-selected", x === t));
-  $("#signinForm").hidden = t.dataset.tab !== "signin"; $("#signupForm").hidden = t.dataset.tab !== "signup";
-}));
+// sign in / create account / forgot password
+function showAuthForm(which) {
+  for (const f of ["signin", "signup", "forgot"]) $(`#${f}Form`).hidden = f !== which;
+  document.querySelectorAll("[data-tab]").forEach(x => x.setAttribute("aria-selected", x.dataset.tab === which));
+}
+document.querySelectorAll("[data-tab]").forEach(t => t.addEventListener("click", () => showAuthForm(t.dataset.tab)));
+$("#forgotLink").addEventListener("click", e => {
+  e.preventDefault(); $("#forgotForm").who.value = $("#signinForm").username.value; showAuthForm("forgot");
+});
+$("#backToSignin").addEventListener("click", e => { e.preventDefault(); showAuthForm("signin"); });
+$("#forgotForm").addEventListener("submit", async e => {
+  e.preventDefault(); const f = e.target, st = $(".status", f), btn = $("button", f);
+  btn.disabled = true;
+  try { const r = await api("/api/password/forgot", { method: "POST", body: { who: f.who.value } });
+        st.className = "status"; st.textContent = r.message; }
+  catch (x) { st.className = "status error"; st.textContent = x.message; }
+  finally { st.hidden = false; btn.disabled = false; }
+});
+$("#signupForm").birthday.max = new Date().toISOString().slice(0, 10);
 async function authSubmit(form, path, body) {
   const err = $(".status", form), btn = $("button", form);
   err.hidden = true; btn.disabled = true;
@@ -285,23 +317,32 @@ $("#signinForm").addEventListener("submit", e => {
 $("#signupForm").addEventListener("submit", e => {
   e.preventDefault(); const f = e.target;
   authSubmit(f, "/api/signup", { username: f.username.value, display_name: f.display_name.value,
-                                 password: f.password.value, code: f.code.value });
+                                 password: f.password.value, code: f.code.value,
+                                 email: f.email.value, birthday: f.birthday.value });
 });
 
 // account dialog
 $("#accountBtn").addEventListener("click", () => {
-  const f = $("#accountForm"); f.reset(); $(".status", f).hidden = true;
-  $("#acctName").textContent = state.me.display_name;
-  const link = `${location.origin}/u/${state.me.username}`;
-  $("#acctLink").href = `/u/${state.me.username}`; $("#acctLink").textContent = link;
+  const f = $("#accountForm"), me = state.me; f.reset(); $(".status", f).hidden = true; $("details.pw", f).open = false;
+  f.display_name.value = me.display_name; f.email.value = me.email || ""; f.birthday.value = me.birthday || "";
+  f.birthday.max = new Date().toISOString().slice(0, 10);
+  $("#acctLink").href = `/u/${me.username}`; $("#acctLink").textContent = `${location.origin}/u/${me.username}`;
   $("#accountDlg").showModal();
 });
 $("#acctLink").addEventListener("click", () => $("#accountDlg").close());
 $("#accountForm").addEventListener("submit", async e => {
-  e.preventDefault(); const f = e.target, st = $(".status", f);
+  e.preventDefault(); const f = e.target, st = $(".status", f), me = state.me, done = [];
   try {
-    await api("/api/account/password", { method: "POST", body: { current: f.current.value, new: f.new.value } });
-    f.reset(); st.className = "status"; st.textContent = "Password changed. Other devices were signed out."; st.hidden = false;
+    const profile = { display_name: f.display_name.value, email: f.email.value, birthday: f.birthday.value };
+    if (profile.display_name !== me.display_name || profile.email !== (me.email || "") || profile.birthday !== (me.birthday || "")) {
+      state.me = (await api("/api/account", { method: "PATCH", body: profile })).user; done.push("Details saved.");
+    }
+    if (f.new.value) {
+      await api("/api/account/password", { method: "POST", body: { current: f.current.value, new: f.new.value } });
+      f.current.value = f.new.value = ""; done.push("Password changed; other devices were signed out.");
+    }
+    st.className = "status"; st.textContent = done.join(" ") || "Nothing to change."; st.hidden = false;
+    if (done.length && state.owner) showList(state.owner.username);   // refresh name / birthday theme
   } catch (err) { st.className = "status error"; st.textContent = err.message; st.hidden = false; }
 });
 $("#signOutBtn").addEventListener("click", async () => {
@@ -315,16 +356,17 @@ $("#refreshAll").addEventListener("click", async () => {
 $("#saleOnly").addEventListener("change", render);
 $("#sort").addEventListener("change", render);
 
-// ---- seasonal theme: Christmas in Nov–Dec, birthday in March, normal otherwise
-function pickTheme(setting) {
+// ---- theme: birthday look on someone's list during their birthday month, Christmas in Nov–Dec, normal otherwise
+function pickTheme(setting, birthdayMonth) {
   const preview = new URLSearchParams(location.search).get("theme");   // e.g. ?theme=christmas to preview
   const forced = preview || (setting && setting !== "auto" ? setting : null);
   if (forced) return ["christmas", "birthday"].includes(forced) ? forced : "default";
   const m = new Date().getMonth() + 1;
-  return m >= 11 ? "christmas" : m === 3 ? "birthday" : "default";
+  if (birthdayMonth && m === birthdayMonth) return "birthday";
+  return m >= 11 ? "christmas" : "default";
 }
-function applyTheme(setting, title) {
-  const theme = pickTheme(setting), emoji = { christmas: "🎄", birthday: "🎂" }[theme] || "";
+function applyTheme(setting, title, birthdayMonth) {
+  const theme = pickTheme(setting, birthdayMonth), emoji = { christmas: "🎄", birthday: "🎂" }[theme] || "";
   document.documentElement.dataset.theme = theme;
   if (title != null) $("#title").innerHTML = (emoji ? `<span class="theme-emoji">${emoji}</span>` : "") + esc(title);
   document.querySelector("link[rel=icon]").href =
@@ -349,6 +391,7 @@ async function init() {
   state.me = me.user; state.site = me.title; state.theme = me.theme;
   $("#signupTab").hidden = !me.signup.open;
   $("#codeField").hidden = !me.signup.code_required; $("#codeField").required = me.signup.code_required;
+  state.emailReset = me.email_reset; $("#forgotLink").hidden = !me.email_reset;
   await route();
 }
 init();

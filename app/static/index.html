@@ -50,12 +50,23 @@
       <input name="password" type="password" placeholder="Password" autocomplete="current-password" required>
       <button>Sign in</button>
       <p class="status error" hidden></p>
+      <a href="#" class="small link" id="forgotLink" hidden>Forgot password?</a>
+    </form>
+    <form id="forgotForm" class="stack" hidden>
+      <p class="small muted">Enter your username or email. We'll email you a link to choose a new password.</p>
+      <input name="who" placeholder="Username or email" autocomplete="username" autocapitalize="none" required>
+      <button>Email me a reset link</button>
+      <p class="status" hidden></p>
+      <a href="#" class="small link" id="backToSignin">Back to sign in</a>
     </form>
     <form id="signupForm" class="stack" hidden>
       <input name="display_name" placeholder="Your name (shown on your list)" autocomplete="name" maxlength="40">
       <input name="username" placeholder="Username (letters and numbers)" autocomplete="username" autocapitalize="none"
              pattern="[A-Za-z0-9][A-Za-z0-9_\-]{1,29}" required>
       <input name="password" type="password" placeholder="Password (6+ characters)" autocomplete="new-password" minlength="6" required>
+      <input name="email" type="email" placeholder="Email (for password resets)" autocomplete="email" autocapitalize="none">
+      <label class="field">Birthday <span class="muted small">(your list gets a birthday look that month)</span>
+        <input name="birthday" type="date" max="" autocomplete="bday"></label>
       <input name="code" placeholder="Invite code" autocomplete="off" autocapitalize="none" id="codeField">
       <button>Create account</button>
       <p class="status error" hidden></p>
@@ -69,6 +80,18 @@
     <h2>Just looking?</h2>
     <p class="muted small">Pick someone's wishlist. No account needed.</p>
     <ul id="directory" class="directory"></ul>
+  </section>
+</main>
+
+<main id="resetView" hidden>
+  <section class="panel">
+    <h2>Choose a new password</h2>
+    <form id="resetForm" class="stack">
+      <input name="password" type="password" placeholder="New password (6+ characters)" autocomplete="new-password" minlength="6" required>
+      <button>Save and sign in</button>
+      <p class="status error" hidden></p>
+    </form>
+    <p id="resetBad" hidden>This reset link has expired or was already used. <a href="/" data-nav>Ask for a new one</a></p>
   </section>
 </main>
 
@@ -115,16 +138,22 @@
 <dialog id="accountDlg">
   <form method="dialog" id="accountForm">
     <h2>Account</h2>
-    <p class="muted small">Signed in as <b id="acctName"></b>. Your list's address: <a id="acctLink" data-nav></a></p>
-    <label>Current password <input name="current" type="password" autocomplete="current-password"></label>
-    <label>New password <input name="new" type="password" autocomplete="new-password" minlength="6"></label>
+    <p class="muted small">Your list's address: <a id="acctLink" data-nav></a></p>
+    <label>Name <input name="display_name" maxlength="40"></label>
+    <label>Email <span class="muted small">(for password resets)</span> <input name="email" type="email" autocapitalize="none"></label>
+    <label>Birthday <span class="muted small">(others only see the month)</span> <input name="birthday" type="date"></label>
+    <details class="pw">
+      <summary>Change password</summary>
+      <label>Current password <input name="current" type="password" autocomplete="current-password"></label>
+      <label>New password <input name="new" type="password" autocomplete="new-password" minlength="6"></label>
+    </details>
     <p class="status" hidden></p>
     <div class="dlg-actions wrap">
       <button type="button" class="ghost danger" id="signOutBtn">Sign out</button>
     </div>
     <div class="dlg-actions">
       <button type="button" class="ghost" data-close>Close</button>
-      <button value="save">Change password</button>
+      <button value="save">Save</button>
     </div>
   </form>
 </dialog>

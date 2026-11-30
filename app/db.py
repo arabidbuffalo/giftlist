@@ -56,6 +56,11 @@ CREATE TABLE IF NOT EXISTS users (
     is_admin INTEGER DEFAULT 0,
     created_at TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS reset_tokens (
+    token_hash TEXT PRIMARY KEY,
+    user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    expires_at TEXT NOT NULL
+);
 CREATE TABLE IF NOT EXISTS sessions (
     token_hash TEXT PRIMARY KEY,
     user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
@@ -84,6 +89,10 @@ def init() -> None:
             if col not in have:  # database created by an older version
                 c.execute(f"ALTER TABLE items ADD COLUMN {col} {typ}")
         c.execute("CREATE INDEX IF NOT EXISTS idx_items_user ON items(user_id)")
+        have = {r["name"] for r in c.execute("PRAGMA table_info(users)")}
+        for col in ("email", "birthday"):   # birthday is YYYY-MM-DD
+            if col not in have:
+                c.execute(f"ALTER TABLE users ADD COLUMN {col} TEXT")
 
 
 def insert_item(fields: dict) -> int:
@@ -131,12 +140,13 @@ def count_users() -> int:
         return c.execute("SELECT COUNT(*) FROM users").fetchone()[0]
 
 
-def create_user(username: str, display_name: str, password_hash: str) -> dict:
+def create_user(username: str, display_name: str, password_hash: str,
+                email: str | None = None, birthday: str | None = None) -> dict:
     """Create an account. The first account becomes the admin and takes over any list made before accounts existed."""
     with _lock, conn() as c:
         first = c.execute("SELECT COUNT(*) FROM users").fetchone()[0] == 0
-        cur = c.execute("INSERT INTO users (username, display_name, password_hash, is_admin, created_at) VALUES (?,?,?,?,?)",
-                        (username, display_name, password_hash, int(first), now()))
+        cur = c.execute("INSERT INTO users (username, display_name, password_hash, is_admin, created_at, email, birthday) "
+                        "VALUES (?,?,?,?,?,?,?)", (username, display_name, password_hash, int(first), now(), email, birthday))
         uid = cur.lastrowid
         if first:
             c.execute("UPDATE items SET user_id=? WHERE user_id IS NULL", (uid,))
@@ -153,6 +163,34 @@ def user_by_name(username: str) -> dict | None:
     with _lock, conn() as c:
         r = c.execute("SELECT * FROM users WHERE username=?", ((username or "").lower(),)).fetchone()
     return dict(r) if r else None
+
+
+def users_by_email(email: str) -> list[dict]:
+    with _lock, conn() as c:
+        rows = c.execute("SELECT * FROM users WHERE LOWER(email)=?", ((email or "").strip().lower(),)).fetchall()
+    return [dict(r) for r in rows]
+
+
+def add_reset_token(token_hash: str, user_id: int, expires_at: str) -> None:
+    with _lock, conn() as c:
+        c.execute("DELETE FROM reset_tokens WHERE expires_at < ?", (now(),))
+        c.execute("INSERT INTO reset_tokens (token_hash, user_id, expires_at) VALUES (?,?,?)", (token_hash, user_id, expires_at))
+
+
+def take_reset_token(token_hash: str) -> dict | None:
+    """Use up a reset link: returns its user if the link is valid and unexpired, and deletes it either way."""
+    with _lock, conn() as c:
+        r = c.execute("SELECT * FROM reset_tokens WHERE token_hash=?", (token_hash,)).fetchone()
+        c.execute("DELETE FROM reset_tokens WHERE token_hash=?", (token_hash,))
+    if not r or r["expires_at"] < now():
+        return None
+    return get_user(r["user_id"])
+
+
+def peek_reset_token(token_hash: str) -> bool:
+    with _lock, conn() as c:
+        r = c.execute("SELECT expires_at FROM reset_tokens WHERE token_hash=?", (token_hash,)).fetchone()
+    return bool(r and r["expires_at"] >= now())
 
 
 def list_users() -> list[dict]:

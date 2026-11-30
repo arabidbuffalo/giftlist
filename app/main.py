@@ -11,7 +11,7 @@ from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
-from . import accounts, db, service
+from . import accounts, db, mailer, service
 
 logging.basicConfig(level=os.environ.get("LOG_LEVEL", "INFO"), format="%(asctime)s %(levelname)s %(name)s: %(message)s")
 log = logging.getLogger("giftlist")
@@ -77,6 +77,23 @@ class SignUp(BaseModel):
     display_name: str = ""
     password: str
     code: str = ""
+    email: str = ""
+    birthday: str = ""
+
+
+class Profile(BaseModel):
+    display_name: str | None = None
+    email: str | None = None
+    birthday: str | None = None
+
+
+class Forgot(BaseModel):
+    who: str
+
+
+class Reset(BaseModel):
+    token: str
+    password: str
 
 
 class Login(BaseModel):
@@ -95,7 +112,8 @@ def signup(body: SignUp, request: Request, response: Response):
     if accounts.too_many_attempts(key):
         raise HTTPException(429, "Too many tries. Wait a few minutes and try again.")
     try:
-        user = accounts.create_account(body.username, body.display_name, body.password, body.code)
+        user = accounts.create_account(body.username, body.display_name, body.password, body.code,
+                                       body.email, body.birthday)
     except accounts.AccountError as e:
         accounts.record_failure(key)
         raise HTTPException(400, str(e))
@@ -133,10 +151,48 @@ def change_password(body: PasswordChange, request: Request):
     return {"ok": True}
 
 
+@app.patch("/api/account")
+def update_account(body: Profile, request: Request):
+    user = require_user(request)
+    try:
+        user = accounts.update_profile(user, body.display_name, body.email, body.birthday)
+    except accounts.AccountError as e:
+        raise HTTPException(400, str(e))
+    return {"user": accounts.public(user)}
+
+
+@app.post("/api/password/forgot")
+def forgot_password(body: Forgot, request: Request):
+    key = "forgot:" + _client(request)
+    if accounts.too_many_attempts(key):
+        raise HTTPException(429, "Too many requests. Wait a few minutes and try again.")
+    accounts.record_failure(key)  # counts every request, so this can't be used to spam someone's inbox
+    try:
+        accounts.request_reset(body.who)
+    except accounts.AccountError as e:
+        raise HTTPException(503, str(e))
+    return {"ok": True, "message": "If that account has an email address, a reset link is on its way. Check your inbox."}
+
+
+@app.get("/api/password/reset/{token}")
+def reset_link_status(token: str):
+    return {"valid": accounts.reset_link_valid(token)}
+
+
+@app.post("/api/password/reset")
+def reset_password(body: Reset, request: Request, response: Response):
+    try:
+        user = accounts.finish_reset(body.token, body.password)
+    except accounts.AccountError as e:
+        raise HTTPException(400, str(e))
+    _set_session(response, request, user["id"])
+    return {"user": accounts.public(user)}
+
+
 @app.get("/api/me")
 def me(request: Request):
     return {"user": accounts.public(current_user(request)), "title": SITE_TITLE, "theme": THEME,
-            "signup": accounts.signup_state(), "refresh_hours": REFRESH_HOURS}
+            "signup": accounts.signup_state(), "email_reset": mailer.enabled(), "refresh_hours": REFRESH_HOURS}
 
 
 @app.get("/api/users")
@@ -166,7 +222,8 @@ def get_list(username: str, request: Request):
     items = db.all_items(owner["id"])
     if not is_owner:
         items = [i for i in items if not i["purchased"]]  # purchased items are the owner's business
-    return {"owner": {"username": owner["username"], "display_name": owner["display_name"]},
+    return {"owner": {"username": owner["username"], "display_name": owner["display_name"],
+                      "birthday_month": accounts.birthday_month(owner)},  # month only, for the theme
             "is_owner": is_owner, "items": [_present(i) for i in items]}
 
 
@@ -279,5 +336,6 @@ app.mount("/static", StaticFiles(directory=os.path.join(HERE, "static")), name="
 
 @app.get("/")
 @app.get("/u/{username}")
+@app.get("/reset")
 def index(username: str | None = None):
     return FileResponse(os.path.join(HERE, "static", "index.html"), headers={"Cache-Control": "no-cache"})

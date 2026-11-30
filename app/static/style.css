@@ -192,3 +192,13 @@ a.btn.ghost { background: transparent; color: var(--ink); border: 1px solid var(
   #landing { padding-top: 14px; }
   .bar-actions a.btn.ghost { padding: 5px 9px; font-size: .8rem; }
 }
+
+#resetView { max-width: 460px; padding-top: 24px; }
+.link { color: var(--accent); align-self: flex-start; }
+.field { display: flex; flex-direction: column; gap: 4px; font-size: .85rem; color: var(--muted); }
+.field input { color: var(--ink); }
+input[type="date"] { min-height: 44px; }
+details.pw { margin-top: 4px; border-top: 1px solid var(--line); padding-top: 10px; }
+details.pw summary { margin: 0; font-weight: 500; color: var(--ink); }
+details.pw[open] summary { margin-bottom: 10px; }
+details.pw label { margin-bottom: 10px; }

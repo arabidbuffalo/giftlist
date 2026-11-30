@@ -63,7 +63,12 @@ If port 8080 is already in use, change the left side of the port line, e.g. `"80
 | `SIGNUP_CODE` | *(empty)* | Invite code needed to create an account. **Empty = anyone can sign up.** (Older installs: `ADMIN_PASSWORD` is used as the code if this isn't set.) |
 | `ALLOW_SIGNUP` | true | Set to `false` to stop new accounts once everyone has one |
 | `SITE_TITLE` | Wishlists | Heading on the sign-in page |
-| `THEME` | auto | `auto` = Christmas look in Nov–Dec, birthday look in March, normal otherwise. Or force `christmas`, `birthday` or `default`. |
+| `PUBLIC_URL` | *(empty)* | Address people use to open the site, e.g. `http://192.168.4.10:9090`. Needed for email resets (it's used to build the links). |
+| `SMTP_HOST` / `SMTP_PORT` | *(empty)* / 587 | Mail server for password-reset emails. Leave empty to turn email resets off. |
+| `SMTP_USER` / `SMTP_PASSWORD` | *(empty)* | Login for the mail server |
+| `SMTP_FROM` | `SMTP_USER` | Address the emails come from |
+| `SMTP_SECURITY` | starttls | `starttls` (port 587), `ssl` (port 465) or `none` |
+| `THEME` | auto | `auto` = birthday look on a person's list during their birthday month, Christmas look in Nov–Dec, normal otherwise. Or force `christmas`, `birthday` or `default`. |
 | `REFRESH_HOURS` | 12 | How often all prices are re-checked (0 = never) |
 | `SALE_DROP_PERCENT` | 5 | A price this % below the item's usual price counts as a sale |
 
@@ -98,12 +103,30 @@ The small line next to each store name is the item's recent price trend.
 - **Signed in** you can add and edit items on your own list only. Others' lists are read-only.
 - **Purchased** items are hidden from everyone but the list's owner.
 - **Account** (top right) changes your password or signs you out. Changing it signs out your other devices.
-- **Forgot a password?** From the server's shell:
+- **Birthday** (asked at sign-up, editable under Account) gives that person's list the birthday look
+  for the whole month. Other people only ever see the month.
+- **Forgot a password?** If email is set up (below), "Forgot password?" on the sign-in page emails a
+  link that works once for 60 minutes. Only accounts with an email address can use it. Otherwise,
+  from the server's shell:
   ```bash
   docker exec -it giftlist python -m app.manage list
   docker exec -it giftlist python -m app.manage reset-password <username>
   docker exec -it giftlist python -m app.manage delete-user <username>
   ```
+
+### Setting up email (Gmail example)
+
+1. Turn on 2-Step Verification for the Google account, then create an **App password** at
+   https://myaccount.google.com/apppasswords.
+2. Add to the stack's `environment:` and redeploy:
+   ```yaml
+   PUBLIC_URL: "http://192.168.4.10:9090"   # how people reach the site
+   SMTP_HOST: "smtp.gmail.com"
+   SMTP_PORT: "587"
+   SMTP_USER: "you@gmail.com"
+   SMTP_PASSWORD: "abcd efgh ijkl mnop"   # the app password
+   ```
+   "Forgot password?" appears on the sign-in page once these are set.
 
 ## Remote access
 

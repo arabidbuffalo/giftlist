@@ -274,3 +274,71 @@ def test_manage_reset_password(tmp_path, monkeypatch, capsys):
     assert accounts.authenticate("kim", "brandnew1") and not accounts.authenticate("kim", "secret1")
     assert accounts.user_for_token(tok) is None          # signed out everywhere
     assert manage.main(["list"]) == 0 and "kim" in capsys.readouterr().out
+
+
+def test_email_reset_flow(monkeypatch):
+    from fastapi.testclient import TestClient
+    from app import accounts, mailer
+    from app.main import app
+    sent = []
+    monkeypatch.setattr(mailer, "HOST", "smtp.test"); monkeypatch.setattr(mailer, "FROM", "list@test")
+    monkeypatch.setattr(mailer, "PUBLIC_URL", "http://nas:9090")
+    monkeypatch.setattr(mailer, "send", lambda to, subj, body: sent.append((to, body)))
+    with TestClient(app) as c, TestClient(app) as other:
+        r = c.post("/api/signup", json={"username": "resetme", "password": "secret1", "code": "pw",
+                                        "email": "Reset.Me@Example.com", "birthday": "1990-03-14"})
+        assert r.json()["user"]["birthday"] == "1990-03-14"
+        other.post("/api/login", json={"username": "resetme", "password": "secret1"})
+        assert c.get("/api/me").json()["email_reset"] is True
+        # unknown account: same answer, no email
+        msg = c.post("/api/password/forgot", json={"who": "nobody-here"}).json()["message"]
+        assert sent == [] and "If that account" in msg
+        # by email (case-insensitive) and by username
+        c.post("/api/password/forgot", json={"who": "reset.me@example.com"})
+        c.post("/api/password/forgot", json={"who": "resetme"})
+        assert len(sent) == 2 and sent[0][0] == "Reset.Me@Example.com"
+        token = sent[1][1].split("/reset?token=")[1].split()[0]
+        assert sent[1][1].count("http://nas:9090/reset?token=") == 1
+        assert c.get(f"/api/password/reset/{token}").json()["valid"] is True
+        assert c.post("/api/password/reset", json={"token": token, "password": "123"}).status_code == 400
+        r = c.post("/api/password/reset", json={"token": token, "password": "brandnew1"})
+        assert r.status_code == 200 and r.json()["user"]["username"] == "resetme"
+        assert c.get("/api/me").json()["user"]["username"] == "resetme"      # signed in by the reset
+        assert other.get("/api/me").json()["user"] is None                    # other devices signed out
+        assert c.post("/api/password/reset", json={"token": token, "password": "again123"}).status_code == 400  # one use
+        assert accounts.authenticate("resetme", "brandnew1")
+        # expired links don't work
+        c.post("/api/password/forgot", json={"who": "resetme"})
+        tok2 = sent[-1][1].split("/reset?token=")[1].split()[0]
+        with db.conn() as cn:
+            cn.execute("UPDATE reset_tokens SET expires_at='2000-01-01T00:00:00+00:00'")
+        assert c.post("/api/password/reset", json={"token": tok2, "password": "brandnew2"}).status_code == 400
+        assert c.get("/reset").status_code == 200
+
+
+def test_reset_disabled_without_settings(monkeypatch):
+    from fastapi.testclient import TestClient
+    from app import mailer
+    from app.main import app
+    monkeypatch.setattr(mailer, "PUBLIC_URL", "")
+    called = []
+    monkeypatch.setattr(mailer, "send", lambda *a: called.append(a))
+    with TestClient(app) as c:
+        assert c.get("/api/me").json()["email_reset"] is False
+        assert c.post("/api/password/forgot", json={"who": "resetme"}).status_code == 200 and called == []
+
+
+def test_profile_and_birthday_month():
+    from fastapi.testclient import TestClient
+    from app.main import app
+    with TestClient(app) as c, TestClient(app) as guest:
+        signup(c, "bday")
+        assert c.patch("/api/account", json={"email": "not-an-email"}).status_code == 400
+        assert c.patch("/api/account", json={"birthday": "3000-01-01"}).status_code == 400
+        u = c.patch("/api/account", json={"display_name": "Birthday Person", "email": "b@x.io", "birthday": "1985-07-04"}).json()["user"]
+        assert (u["display_name"], u["email"], u["birthday"]) == ("Birthday Person", "b@x.io", "1985-07-04")
+        owner = guest.get("/api/lists/bday").json()["owner"]
+        assert owner["birthday_month"] == 7 and "birthday" not in owner and "email" not in owner   # month only
+        assert c.patch("/api/account", json={"birthday": ""}).json()["user"]["birthday"] is None
+        assert guest.get("/api/lists/bday").json()["owner"]["birthday_month"] is None
+        assert guest.patch("/api/account", json={"display_name": "x"}).status_code == 401
