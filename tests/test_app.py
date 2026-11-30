@@ -1,6 +1,7 @@
 import os, pathlib, tempfile
 os.environ["DATA_DIR"] = tempfile.mkdtemp()
 os.environ["REFRESH_HOURS"] = "0"
+os.environ["REQUIRE_INVITE"] = "false"   # most tests sign up freely; test_invites turns it on
 
 import pytest
 from app import db, scraper, service
@@ -347,9 +348,62 @@ def test_signup_without_code_and_switch_off(monkeypatch):
     from app import accounts
     from app.main import app
     with TestClient(app) as c:
-        assert c.get("/api/me").json()["signup"] == {"open": True}
+        assert c.get("/api/me").json()["signup"]["open"] is True
         assert c.post("/api/signup", json={"username": "nocode", "password": "secret1"}).status_code == 200
         monkeypatch.setattr(accounts, "ALLOW_SIGNUP", False)
         assert c.get("/api/me").json()["signup"]["open"] is False
         r = c.post("/api/signup", json={"username": "blocked", "password": "secret1"})
         assert r.status_code == 400 and "turned off" in r.json()["detail"]
+
+
+def test_invites(monkeypatch):
+    from fastapi.testclient import TestClient
+    from app import accounts
+    from app.main import app
+    with TestClient(app) as host, TestClient(app) as newbie, TestClient(app) as guest:
+        signup(host, "host")                      # (made while invites are off)
+        monkeypatch.setattr(accounts, "REQUIRE_INVITE", True)
+        assert guest.get("/api/me").json()["signup"]["invite_required"] is True
+        # no code / bad code
+        assert newbie.post("/api/signup", json={"username": "newbie", "password": "secret1"}).status_code == 400
+        assert newbie.post("/api/signup", json={"username": "newbie", "password": "secret1", "invite": "AAAA-BBBB"}).status_code == 400
+        assert guest.post("/api/invites").status_code == 401        # only signed-in people make invites
+        inv = host.post("/api/invites").json()
+        code = inv["code"]
+        assert len(code) == 9 and code[4] == "-"
+        assert guest.get(f"/api/invites/check/{code}").json()["valid"] is True
+        # typed sloppily: lowercase, no dash, spaces
+        r = newbie.post("/api/signup", json={"username": "newbie", "password": "secret1", "invite": " " + code.lower().replace("-", "") + " "})
+        assert r.status_code == 200, r.text
+        # single use
+        assert guest.post("/api/signup", json={"username": "second", "password": "secret1", "invite": code}).status_code == 400
+        lst = host.get("/api/invites").json()
+        assert lst[0]["used_by_name"] == "Newbie" or lst[0]["used_by_name"] == "newbie"
+        # cancel an unused one; can't cancel someone else's
+        other = host.post("/api/invites").json()["code"]
+        assert newbie.delete(f"/api/invites/{other}").status_code == 404
+        assert host.delete(f"/api/invites/{other}").status_code == 200
+        assert guest.post("/api/signup", json={"username": "third", "password": "secret1", "invite": other}).status_code == 400
+        # expired
+        late = host.post("/api/invites").json()["code"]
+        with db.conn() as cn:
+            cn.execute("UPDATE invites SET expires_at='2000-01-01T00:00:00+00:00' WHERE code=?", (late.replace("-", ""),))
+        assert guest.post("/api/signup", json={"username": "fourth", "password": "secret1", "invite": late}).status_code == 400
+        # limit on open invites
+        for _ in range(accounts.MAX_OPEN_INVITES):
+            host.post("/api/invites")
+        assert host.post("/api/invites").status_code == 400
+        # sign-ups off: no invites, no accounts
+        monkeypatch.setattr(accounts, "ALLOW_SIGNUP", False)
+        assert newbie.post("/api/invites").status_code == 400
+        assert host.get("/join?code=X").status_code == 200
+
+
+def test_first_account_needs_no_invite(tmp_path, monkeypatch):
+    from app import accounts
+    monkeypatch.setattr(db, "DB_PATH", str(tmp_path / "f.db"))
+    monkeypatch.setattr(accounts, "REQUIRE_INVITE", True)
+    db.init()
+    assert accounts.signup_state() == {"open": True, "invite_required": False}
+    accounts.create_account("owner", "Owner", "secret1")
+    assert accounts.signup_state()["invite_required"] is True

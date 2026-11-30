@@ -202,3 +202,23 @@ details.pw { margin-top: 4px; border-top: 1px solid var(--line); padding-top: 10
 details.pw summary { margin: 0; font-weight: 500; color: var(--ink); }
 details.pw[open] summary { margin-bottom: 10px; }
 details.pw label { margin-bottom: 10px; }
+
+/* ---- Invites ---- */
+.dlg-body { padding: 20px; display: flex; flex-direction: column; gap: 12px; }
+.dlg-body h2 { margin: 0; font-size: 1.15rem; }
+.dlg-body h3 { margin: 6px 0 0; color: var(--muted); font-weight: 600; }
+.dlg-body p { margin: 0; }
+.invite-code { font: 700 1.9rem/1.2 ui-monospace, SFMono-Regular, Menlo, monospace; letter-spacing: .08em; text-align: center;
+  padding: 14px; border: 2px dashed var(--accent); border-radius: 12px; user-select: all; }
+#inviteLinkText { word-break: break-all; text-align: center; margin-top: 6px; user-select: all; }
+.row-btns { display: flex; gap: 8px; flex-wrap: wrap; }
+.row-btns > * { flex: 1; justify-content: center; }
+.invite-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
+.invite-list li { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.invite-list code { font-weight: 700; }
+.small-btn { padding: 3px 9px !important; font-size: .8rem; margin-left: auto; }
+#inviteField { text-transform: uppercase; }
+@media (max-width: 699px) {
+  .bar { flex-wrap: wrap; }
+  .bar-actions { flex-wrap: wrap; justify-content: flex-end; }
+}

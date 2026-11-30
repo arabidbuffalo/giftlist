@@ -78,6 +78,7 @@ class SignUp(BaseModel):
     password: str
     email: str = ""
     birthday: str = ""
+    invite: str = ""
 
 
 class Profile(BaseModel):
@@ -111,7 +112,8 @@ def signup(body: SignUp, request: Request, response: Response):
     if accounts.too_many_attempts(key):
         raise HTTPException(429, "Too many tries. Wait a few minutes and try again.")
     try:
-        user = accounts.create_account(body.username, body.display_name, body.password, body.email, body.birthday)
+        user = accounts.create_account(body.username, body.display_name, body.password, body.email, body.birthday,
+                                       body.invite)
     except accounts.AccountError as e:
         accounts.record_failure(key)
         raise HTTPException(400, str(e))
@@ -157,6 +159,38 @@ def update_account(body: Profile, request: Request):
     except accounts.AccountError as e:
         raise HTTPException(400, str(e))
     return {"user": accounts.public(user)}
+
+
+@app.get("/api/invites")
+def my_invites(request: Request):
+    return accounts.list_invites(require_user(request))
+
+
+@app.post("/api/invites")
+def new_invite(request: Request):
+    user = require_user(request)
+    try:
+        return accounts.create_invite(user)
+    except accounts.AccountError as e:
+        raise HTTPException(400, str(e))
+
+
+@app.delete("/api/invites/{code}")
+def cancel_invite(code: str, request: Request):
+    if not accounts.cancel_invite(require_user(request), code):
+        raise HTTPException(404, "That invite isn't yours or was already used.")
+    return {"ok": True}
+
+
+@app.get("/api/invites/check/{code}")
+def check_invite(code: str, request: Request):
+    key = "invite:" + _client(request)
+    if accounts.too_many_attempts(key):
+        raise HTTPException(429, "Too many tries. Wait a few minutes.")
+    ok = accounts.check_invite(code)
+    if not ok:
+        accounts.record_failure(key)   # stops guessing codes
+    return {"valid": ok}
 
 
 @app.post("/api/password/forgot")
@@ -335,5 +369,6 @@ app.mount("/static", StaticFiles(directory=os.path.join(HERE, "static")), name="
 @app.get("/")
 @app.get("/u/{username}")
 @app.get("/reset")
+@app.get("/join")
 def index(username: str | None = None):
     return FileResponse(os.path.join(HERE, "static", "index.html"), headers={"Cache-Control": "no-cache"})

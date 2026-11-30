@@ -13,6 +13,11 @@ from datetime import date, datetime, timedelta, timezone
 from . import db, mailer
 
 ALLOW_SIGNUP = os.environ.get("ALLOW_SIGNUP", "true").lower() in ("1", "true", "yes")
+# New accounts need an invite code from someone who already has one (except the very first account).
+REQUIRE_INVITE = os.environ.get("REQUIRE_INVITE", "true").lower() in ("1", "true", "yes")
+INVITE_DAYS = 7
+MAX_OPEN_INVITES = 10
+_INVITE_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"  # no 0/O or 1/I mix-ups
 COOKIE = "gl_session"
 USERNAME_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{1,29}$")
 MIN_PASSWORD = 6
@@ -46,7 +51,42 @@ def check_password(password: str, stored: str) -> bool:
 # ---------------------------------------------------------------- sign up / sign in
 
 def signup_state() -> dict:
-    return {"open": ALLOW_SIGNUP or db.count_users() == 0}
+    first = db.count_users() == 0
+    return {"open": ALLOW_SIGNUP or first, "invite_required": REQUIRE_INVITE and not first}
+
+
+# ---------------------------------------------------------------- invites
+
+def normalize_code(code: str | None) -> str:
+    return re.sub(r"[^A-Z0-9]", "", (code or "").upper())
+
+
+def pretty_code(code: str) -> str:
+    return f"{code[:4]}-{code[4:]}"
+
+
+def create_invite(user: dict) -> dict:
+    if not ALLOW_SIGNUP:
+        raise AccountError("New accounts are turned off on this site, so invites can't be used right now.")
+    open_invites = [i for i in db.user_invites(user["id"]) if not i["used_at"]]
+    if len(open_invites) >= MAX_OPEN_INVITES:
+        raise AccountError(f"You have {MAX_OPEN_INVITES} unused invites. Cancel one before making another.")
+    code = "".join(secrets.choice(_INVITE_ALPHABET) for _ in range(8))
+    expires = (datetime.now(timezone.utc) + timedelta(days=INVITE_DAYS)).isoformat(timespec="seconds")
+    db.add_invite(code, user["id"], expires)
+    return {"code": pretty_code(code), "expires_at": expires}
+
+
+def list_invites(user: dict) -> list[dict]:
+    return [{**i, "code": pretty_code(i["code"])} for i in db.user_invites(user["id"])]
+
+
+def cancel_invite(user: dict, code: str) -> bool:
+    return db.delete_invite(normalize_code(code), user["id"])
+
+
+def check_invite(code: str) -> bool:
+    return db.invite_valid(normalize_code(code))
 
 
 def clean_username(username: str) -> str:
@@ -81,9 +121,13 @@ def birthday_month(user: dict) -> int | None:
 
 
 def create_account(username: str, display_name: str, password: str,
-                   email: str | None = None, birthday: str | None = None) -> dict:
-    if not signup_state()["open"]:
+                   email: str | None = None, birthday: str | None = None, invite: str | None = None) -> dict:
+    state = signup_state()
+    if not state["open"]:
         raise AccountError("New accounts are turned off on this site.")
+    code = normalize_code(invite) if state["invite_required"] else None
+    if state["invite_required"] and not db.invite_valid(code):
+        raise AccountError("You need a valid invite code to sign up. Ask someone with an account to send you one.")
     username = clean_username(username)
     if not USERNAME_RE.match(username):
         raise AccountError("Usernames are 2–30 characters: letters, numbers, - or _.")
@@ -92,7 +136,11 @@ def create_account(username: str, display_name: str, password: str,
     if db.user_by_name(username):
         raise AccountError("That username is taken.")
     display_name = (display_name or "").strip()[:40] or username
-    return db.create_user(username, display_name, hash_password(password), clean_email(email), clean_birthday(birthday))
+    try:
+        return db.create_user(username, display_name, hash_password(password), clean_email(email),
+                              clean_birthday(birthday), invite_code=code)
+    except ValueError:
+        raise AccountError("That invite was just used or has expired. Ask for a new one.")
 
 
 def update_profile(user: dict, display_name: str | None = None, email: str | None = None,

@@ -15,6 +15,7 @@
       <a id="allLists" class="ghost btn" href="/" data-nav hidden>All lists</a>
       <button id="refreshAll" class="ghost admin-only" title="Check all prices now">↻ Prices</button>
       <a id="myListBtn" class="ghost btn" href="/" data-nav hidden>My list</a>
+      <button id="inviteBtn" class="ghost" hidden>Invite</button>
       <button id="accountBtn" class="ghost" hidden>Account</button>
       <a id="signInBtn" class="ghost btn" href="/" data-nav hidden>Sign in</a>
     </div>
@@ -65,6 +66,8 @@
              pattern="[A-Za-z0-9][A-Za-z0-9_\-]{1,29}" required>
       <input name="password" type="password" placeholder="Password (6+ characters)" autocomplete="new-password" minlength="6" required>
       <input name="email" type="email" placeholder="Email (for password resets)" autocomplete="email" autocapitalize="none">
+      <input name="invite" id="inviteField" placeholder="Invite code (e.g. K7QP-M2XR)" autocomplete="off"
+             autocapitalize="characters" hidden>
       <label class="field">Birthday <span class="muted small">(your list gets a birthday look that month)</span>
         <input name="birthday" type="date" max="" autocomplete="bday"></label>
       <button>Create account</button>
@@ -73,7 +76,10 @@
   </section>
   <section class="panel" id="signedInPanel" hidden>
     <p>Signed in as <b id="whoami"></b>.</p>
-    <a class="btn" id="openMine" href="/" data-nav>Open my list</a>
+    <div class="row-btns">
+      <a class="btn" id="openMine" href="/" data-nav>Open my list</a>
+      <button type="button" class="ghost" id="inviteBtn2">Invite someone</button>
+    </div>
   </section>
   <section class="panel">
     <h2>Just looking?</h2>
@@ -132,6 +138,26 @@
       <button value="save" id="saveBtn">Save</button>
     </div>
   </form>
+</dialog>
+
+<dialog id="inviteDlg">
+  <div class="dlg-body">
+    <h2>Invite someone</h2>
+    <p class="muted small">Each code makes one account and works for 7 days.</p>
+    <div id="newInvite" hidden>
+      <div class="invite-code" id="inviteCode"></div>
+      <p class="small muted" id="inviteLinkText"></p>
+      <div class="row-btns">
+        <button type="button" id="shareInvite">Share</button>
+        <button type="button" class="ghost" id="copyInvite">Copy link</button>
+      </div>
+    </div>
+    <p class="status" id="inviteStatus" hidden></p>
+    <button type="button" id="makeInvite">Create an invite</button>
+    <h3 class="small" id="invitesHeading" hidden>Your invites</h3>
+    <ul class="invite-list" id="inviteList"></ul>
+    <div class="dlg-actions"><button type="button" class="ghost" data-close>Done</button></div>
+  </div>
 </dialog>
 
 <dialog id="accountDlg">

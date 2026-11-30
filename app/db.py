@@ -56,6 +56,14 @@ CREATE TABLE IF NOT EXISTS users (
     is_admin INTEGER DEFAULT 0,
     created_at TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS invites (
+    code TEXT PRIMARY KEY,             -- normalized (uppercase, no dash)
+    created_by INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    created_at TEXT NOT NULL,
+    expires_at TEXT NOT NULL,
+    used_by INTEGER REFERENCES users(id) ON DELETE SET NULL,
+    used_at TEXT
+);
 CREATE TABLE IF NOT EXISTS reset_tokens (
     token_hash TEXT PRIMARY KEY,
     user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
@@ -90,6 +98,8 @@ def init() -> None:
                 c.execute(f"ALTER TABLE items ADD COLUMN {col} {typ}")
         c.execute("CREATE INDEX IF NOT EXISTS idx_items_user ON items(user_id)")
         have = {r["name"] for r in c.execute("PRAGMA table_info(users)")}
+        if "invited_by" not in have:
+            c.execute("ALTER TABLE users ADD COLUMN invited_by INTEGER")
         for col in ("email", "birthday"):   # birthday is YYYY-MM-DD
             if col not in have:
                 c.execute(f"ALTER TABLE users ADD COLUMN {col} TEXT")
@@ -141,13 +151,24 @@ def count_users() -> int:
 
 
 def create_user(username: str, display_name: str, password_hash: str,
-                email: str | None = None, birthday: str | None = None) -> dict:
-    """Create an account. The first account becomes the admin and takes over any list made before accounts existed."""
+                email: str | None = None, birthday: str | None = None, invite_code: str | None = None) -> dict:
+    """Create an account. The first account becomes the admin and takes over any list made before accounts existed.
+    With invite_code, the invite is used up in the same step (so one code can't make two accounts)."""
     with _lock, conn() as c:
         first = c.execute("SELECT COUNT(*) FROM users").fetchone()[0] == 0
-        cur = c.execute("INSERT INTO users (username, display_name, password_hash, is_admin, created_at, email, birthday) "
-                        "VALUES (?,?,?,?,?,?,?)", (username, display_name, password_hash, int(first), now(), email, birthday))
+        inviter = None
+        if invite_code:
+            inv = c.execute("SELECT * FROM invites WHERE code=? AND used_by IS NULL AND expires_at>=?",
+                            (invite_code, now())).fetchone()
+            if not inv:
+                raise ValueError("invite")
+            inviter = inv["created_by"]
+        cur = c.execute("INSERT INTO users (username, display_name, password_hash, is_admin, created_at, email, birthday, "
+                        "invited_by) VALUES (?,?,?,?,?,?,?,?)",
+                        (username, display_name, password_hash, int(first), now(), email, birthday, inviter))
         uid = cur.lastrowid
+        if invite_code:
+            c.execute("UPDATE invites SET used_by=?, used_at=? WHERE code=?", (uid, now(), invite_code))
         if first:
             c.execute("UPDATE items SET user_id=? WHERE user_id IS NULL", (uid,))
     return get_user(uid)
@@ -169,6 +190,34 @@ def users_by_email(email: str) -> list[dict]:
     with _lock, conn() as c:
         rows = c.execute("SELECT * FROM users WHERE LOWER(email)=?", ((email or "").strip().lower(),)).fetchall()
     return [dict(r) for r in rows]
+
+
+def add_invite(code: str, user_id: int, expires_at: str) -> None:
+    with _lock, conn() as c:
+        c.execute("INSERT INTO invites (code, created_by, created_at, expires_at) VALUES (?,?,?,?)",
+                  (code, user_id, now(), expires_at))
+
+
+def invite_valid(code: str) -> bool:
+    with _lock, conn() as c:
+        r = c.execute("SELECT 1 FROM invites WHERE code=? AND used_by IS NULL AND expires_at>=?", (code, now())).fetchone()
+    return bool(r)
+
+
+def user_invites(user_id: int) -> list[dict]:
+    """Someone's invites that are still waiting to be used, plus the ones that were used."""
+    with _lock, conn() as c:
+        rows = c.execute("""SELECT i.code, i.created_at, i.expires_at, i.used_at, u.display_name AS used_by_name
+                            FROM invites i LEFT JOIN users u ON u.id=i.used_by
+                            WHERE i.created_by=? AND (i.used_by IS NOT NULL OR i.expires_at>=?)
+                            ORDER BY i.created_at DESC""", (user_id, now())).fetchall()
+    return [dict(r) for r in rows]
+
+
+def delete_invite(code: str, user_id: int) -> bool:
+    with _lock, conn() as c:
+        return c.execute("DELETE FROM invites WHERE code=? AND created_by=? AND used_by IS NULL",
+                         (code, user_id)).rowcount > 0
 
 
 def add_reset_token(token_hash: str, user_id: int, expires_at: str) -> None:

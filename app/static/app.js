@@ -1,6 +1,7 @@
 const $ = (s, el = document) => el.querySelector(s);
 // state.admin = "the signed-in person owns the list on screen" (edit controls show only then)
-const state = { items: [], admin: false, editing: null, me: null, owner: null, site: "Wishlists", theme: "auto", emailReset: false };
+const state = { items: [], admin: false, editing: null, me: null, owner: null, site: "Wishlists", theme: "auto",
+                emailReset: false, signup: { open: true, invite_required: true }, lastInvite: null };
 
 async function api(path, opts = {}) {
   const r = await fetch(path, {
@@ -216,6 +217,14 @@ addEventListener("popstate", route);
 
 function route() {
   if (location.pathname === "/reset") return showReset();
+  if (location.pathname === "/join") {               // invite link: open sign-up with the code filled in
+    const code = new URLSearchParams(location.search).get("code") || "";
+    history.replaceState(null, "", "/");
+    return showLanding().then(() => {
+      if (state.me) return;
+      showAuthForm("signup"); $("#signupForm").invite.value = code; $("#signupForm").display_name.focus();
+    });
+  }
   const m = location.pathname.match(/^\/u\/([^/]+)/);
   return m ? showList(decodeURIComponent(m[1])) : showLanding();
 }
@@ -244,6 +253,7 @@ function setHeader(onList) {
   $("#myListBtn").hidden = !me || mine || !onList;
   if (me) $("#myListBtn").href = `/u/${me.username}`;
   $("#accountBtn").hidden = !me;
+  $("#inviteBtn").hidden = !me || !state.signup.open || !onList;
   $("#signInBtn").hidden = !!me || !onList;
 }
 
@@ -317,8 +327,57 @@ $("#signinForm").addEventListener("submit", e => {
 $("#signupForm").addEventListener("submit", e => {
   e.preventDefault(); const f = e.target;
   authSubmit(f, "/api/signup", { username: f.username.value, display_name: f.display_name.value,
-                                 password: f.password.value,
+                                 password: f.password.value, invite: f.invite.value,
                                  email: f.email.value, birthday: f.birthday.value });
+});
+
+// invites
+async function openInvites() {
+  $("#newInvite").hidden = true; $("#inviteStatus").hidden = true;
+  $("#makeInvite").textContent = "Create an invite"; $("#makeInvite").className = "";
+  $("#inviteDlg").showModal(); await loadInvites();
+}
+async function loadInvites() {
+  const list = await api("/api/invites");
+  $("#invitesHeading").hidden = !list.length;
+  $("#inviteList").innerHTML = list.map(i => i.used_at
+    ? `<li><code>${esc(i.code)}</code> <span class="muted small">used by ${esc(i.used_by_name || "someone")}</span></li>`
+    : `<li><code>${esc(i.code)}</code> <span class="muted small">expires ${new Date(i.expires_at).toLocaleDateString()}</span>
+         <button type="button" class="ghost small-btn" data-cancel="${esc(i.code)}">Cancel</button></li>`).join("");
+}
+const inviteLink = code => `${location.origin}/join?code=${encodeURIComponent(code)}`;
+$("#inviteBtn").addEventListener("click", openInvites);
+$("#inviteBtn2").addEventListener("click", openInvites);
+$("#makeInvite").addEventListener("click", async () => {
+  const st = $("#inviteStatus"); st.hidden = true;
+  try {
+    const inv = await api("/api/invites", { method: "POST" });
+    state.lastInvite = inv.code;
+    $("#inviteCode").textContent = inv.code; $("#inviteLinkText").textContent = inviteLink(inv.code);
+    $("#newInvite").hidden = false; $("#shareInvite").hidden = !navigator.share;
+    $("#makeInvite").textContent = "Create another invite"; $("#makeInvite").className = "ghost";
+    await loadInvites();
+  } catch (e) { st.className = "status error"; st.textContent = e.message; st.hidden = false; }
+});
+$("#shareInvite").addEventListener("click", async () => {
+  const code = state.lastInvite;
+  try {
+    await navigator.share({ title: "Make a wishlist", url: inviteLink(code),
+      text: `Make your own wishlist so we can see what you'd like! Your invite code is ${code}.` });
+  } catch {}
+});
+$("#copyInvite").addEventListener("click", async () => {
+  const st = $("#inviteStatus");
+  try { await navigator.clipboard.writeText(inviteLink(state.lastInvite)); st.textContent = "Link copied."; }
+  catch { st.textContent = "Couldn't copy automatically. Press and hold the link above to copy it."; }
+  st.className = "status"; st.hidden = false;
+});
+$("#inviteList").addEventListener("click", async e => {
+  const code = e.target.dataset?.cancel;
+  if (!code) return;
+  await api(`/api/invites/${encodeURIComponent(code)}`, { method: "DELETE" });
+  if (code === state.lastInvite) $("#newInvite").hidden = true;
+  loadInvites();
 });
 
 // account dialog
@@ -390,6 +449,9 @@ async function init() {
   const me = await api("/api/me");
   state.me = me.user; state.site = me.title; state.theme = me.theme;
   $("#signupTab").hidden = !me.signup.open;
+  state.signup = me.signup;
+  $("#inviteField").hidden = !me.signup.invite_required; $("#inviteField").required = me.signup.invite_required;
+  $("#inviteBtn2").hidden = !me.signup.open;
   state.emailReset = me.email_reset; $("#forgotLink").hidden = !me.email_reset;
   await route();
 }

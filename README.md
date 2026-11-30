@@ -17,7 +17,7 @@ nano docker-compose.yml        # adjust settings if you like
 docker compose up -d --build
 ```
 
-Open `http://<server-ip>:8080`. The first page lets people sign in, create an account, or pick someone's list to view as a guest. Each list has its own
+Open `http://<server-ip>:8080`. The first page lets people sign in, create an account with an invite code from someone who already has one, or pick someone's list to view as a guest. Each list has its own
 address, `http://<server-ip>:8080/u/<username>`, that you can send to family.
 
 The **first account created** becomes the admin and takes over any list made before accounts existed.
@@ -59,7 +59,8 @@ If port 8080 is already in use, change the left side of the port line, e.g. `"80
 
 | Variable | Default | What it does |
 |---|---|---|
-| `ALLOW_SIGNUP` | true | `true` = anyone who can open the site can create an account. Set to `false` to stop new accounts once everyone has one. |
+| `ALLOW_SIGNUP` | true | Set to `false` to stop all new accounts. |
+| `REQUIRE_INVITE` | true | New accounts need an invite code made by someone who already has an account (the very first account doesn't). `false` = anyone who can open the site can sign up. |
 | `SITE_TITLE` | Wishlists | Heading on the sign-in page |
 | `PUBLIC_URL` | *(empty)* | Address people use to open the site, e.g. `http://192.168.4.10:9090`. Needed for email resets (it's used to build the links). |
 | `SMTP_HOST` / `SMTP_PORT` | *(empty)* / 587 | Mail server for password-reset emails. Leave empty to turn email resets off. |
@@ -99,6 +100,8 @@ The small line next to each store name is the item's recent price trend.
 ## Accounts
 
 - **Signed in** you can add and edit items on your own list only. Others' lists are read-only.
+- **Invite** (top right, when signed in) makes a code like `K7QP-M2XR` and a link to send. Each code
+  makes one account and expires after 7 days; unused ones can be cancelled from the same screen.
 - **Purchased** items are hidden from everyone but the list's owner.
 - **Account** (top right) changes your password or signs you out. Changing it signs out your other devices.
 - **Birthday** (asked at sign-up, editable under Account) gives that person's list the birthday look
@@ -129,7 +132,7 @@ The small line next to each store name is the item's recent price trend.
 ## Remote access
 
 To reach it from outside your home, put it behind a reverse proxy with HTTPS (Caddy, Nginx Proxy
-Manager, Traefik), or use Tailscale / Cloudflare Tunnel. Anyone who can reach the site can sign up while `ALLOW_SIGNUP` is `true`, so turn it off once your family has accounts.
+Manager, Traefik), or use Tailscale / Cloudflare Tunnel. Keep `REQUIRE_INVITE` on so strangers can't create accounts.
 
 ## Development
 
