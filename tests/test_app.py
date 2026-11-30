@@ -1,7 +1,6 @@
 import os, pathlib, tempfile
 os.environ["DATA_DIR"] = tempfile.mkdtemp()
 os.environ["REFRESH_HOURS"] = "0"
-os.environ["ADMIN_PASSWORD"] = "pw"
 
 import pytest
 from app import db, scraper, service
@@ -20,8 +19,8 @@ def fake_fetch(url):
         raise scraper.FetchError("nope")
     return url, (FX / PAGES[url]).read_text()
 
-def signup(c, name, password="secret1", code="pw"):
-    r = c.post("/api/signup", json={"username": name, "display_name": name.title(), "password": password, "code": code})
+def signup(c, name, password="secret1"):
+    r = c.post("/api/signup", json={"username": name, "display_name": name.title(), "password": password})
     assert r.status_code == 200, r.text
     return r.json()["user"]
 
@@ -201,12 +200,11 @@ def test_accounts_and_separate_lists(monkeypatch):
     monkeypatch.setattr(scraper, "fetch", fake_fetch)
     monkeypatch.setattr(service, "_save_image", lambda i, u: u)
     with TestClient(app) as alice, TestClient(app) as bob, TestClient(app) as guest:
-        # invite code and username rules
-        assert alice.post("/api/signup", json={"username": "alice", "password": "secret1", "code": "nope"}).status_code == 400
-        assert alice.post("/api/signup", json={"username": "a b!", "password": "secret1", "code": "pw"}).status_code == 400
-        assert alice.post("/api/signup", json={"username": "alice", "password": "123", "code": "pw"}).status_code == 400
+        # username and password rules (no invite code needed)
+        assert alice.post("/api/signup", json={"username": "a b!", "password": "secret1", "code": "ignored"}).status_code == 400
+        assert alice.post("/api/signup", json={"username": "alice", "password": "123", "code": "ignored"}).status_code == 400
         signup(alice, "Alice")                                    # usernames are stored lowercase
-        assert bob.post("/api/signup", json={"username": "ALICE", "password": "secret1", "code": "pw"}).status_code == 400
+        assert bob.post("/api/signup", json={"username": "ALICE", "password": "secret1", "code": "ignored"}).status_code == 400
         signup(bob, "bob")
         a_item = alice.post("/api/items", json={"url": "https://www.bestbuy.com/site/sony-xm5/6505727.p"}).json()
         bob.post("/api/items", json={"url": "https://electronics.sony.com/audio/headphones/wh1000xm5"})
@@ -248,8 +246,8 @@ def test_first_account_takes_over_existing_list(tmp_path, monkeypatch):
     db.init()
     db.insert_item({"source_url": "u", "track_url": "u", "name": "From before accounts"})
     from app import accounts
-    first = accounts.create_account("trey", "Trey", "secret1", "pw")
-    second = accounts.create_account("sam", "Sam", "secret1", "pw")
+    first = accounts.create_account("trey", "Trey", "secret1")
+    second = accounts.create_account("sam", "Sam", "secret1")
     assert first["is_admin"] == 1 and second["is_admin"] == 0
     assert [i["name"] for i in db.all_items(first["id"])] == ["From before accounts"]
     assert db.all_items(second["id"]) == []
@@ -268,7 +266,7 @@ def test_manage_reset_password(tmp_path, monkeypatch, capsys):
     monkeypatch.setattr(db, "DB_PATH", str(tmp_path / "m.db"))
     from app import accounts, manage
     db.init()
-    u = accounts.create_account("kim", "Kim", "secret1", "pw")
+    u = accounts.create_account("kim", "Kim", "secret1")
     tok = accounts.start_session(u["id"])
     assert manage.main(["reset-password", "kim", "brandnew1"]) == 0
     assert accounts.authenticate("kim", "brandnew1") and not accounts.authenticate("kim", "secret1")
@@ -285,7 +283,7 @@ def test_email_reset_flow(monkeypatch):
     monkeypatch.setattr(mailer, "PUBLIC_URL", "http://nas:9090")
     monkeypatch.setattr(mailer, "send", lambda to, subj, body: sent.append((to, body)))
     with TestClient(app) as c, TestClient(app) as other:
-        r = c.post("/api/signup", json={"username": "resetme", "password": "secret1", "code": "pw",
+        r = c.post("/api/signup", json={"username": "resetme", "password": "secret1", "code": "ignored",
                                         "email": "Reset.Me@Example.com", "birthday": "1990-03-14"})
         assert r.json()["user"]["birthday"] == "1990-03-14"
         other.post("/api/login", json={"username": "resetme", "password": "secret1"})
@@ -342,3 +340,16 @@ def test_profile_and_birthday_month():
         assert c.patch("/api/account", json={"birthday": ""}).json()["user"]["birthday"] is None
         assert guest.get("/api/lists/bday").json()["owner"]["birthday_month"] is None
         assert guest.patch("/api/account", json={"display_name": "x"}).status_code == 401
+
+
+def test_signup_without_code_and_switch_off(monkeypatch):
+    from fastapi.testclient import TestClient
+    from app import accounts
+    from app.main import app
+    with TestClient(app) as c:
+        assert c.get("/api/me").json()["signup"] == {"open": True}
+        assert c.post("/api/signup", json={"username": "nocode", "password": "secret1"}).status_code == 200
+        monkeypatch.setattr(accounts, "ALLOW_SIGNUP", False)
+        assert c.get("/api/me").json()["signup"]["open"] is False
+        r = c.post("/api/signup", json={"username": "blocked", "password": "secret1"})
+        assert r.status_code == 400 and "turned off" in r.json()["detail"]

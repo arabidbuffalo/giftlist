@@ -76,7 +76,6 @@ class SignUp(BaseModel):
     username: str
     display_name: str = ""
     password: str
-    code: str = ""
     email: str = ""
     birthday: str = ""
 
@@ -112,8 +111,7 @@ def signup(body: SignUp, request: Request, response: Response):
     if accounts.too_many_attempts(key):
         raise HTTPException(429, "Too many tries. Wait a few minutes and try again.")
     try:
-        user = accounts.create_account(body.username, body.display_name, body.password, body.code,
-                                       body.email, body.birthday)
+        user = accounts.create_account(body.username, body.display_name, body.password, body.email, body.birthday)
     except accounts.AccountError as e:
         accounts.record_failure(key)
         raise HTTPException(400, str(e))

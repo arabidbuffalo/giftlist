@@ -12,9 +12,6 @@ from datetime import date, datetime, timedelta, timezone
 
 from . import db, mailer
 
-# Sign-ups need this code when it's set. ADMIN_PASSWORD from older versions doubles as the code,
-# so an existing install stays locked down until the owner creates the first account.
-SIGNUP_CODE = os.environ.get("SIGNUP_CODE") or os.environ.get("ADMIN_PASSWORD", "")
 ALLOW_SIGNUP = os.environ.get("ALLOW_SIGNUP", "true").lower() in ("1", "true", "yes")
 COOKIE = "gl_session"
 USERNAME_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{1,29}$")
@@ -49,7 +46,7 @@ def check_password(password: str, stored: str) -> bool:
 # ---------------------------------------------------------------- sign up / sign in
 
 def signup_state() -> dict:
-    return {"open": ALLOW_SIGNUP or db.count_users() == 0, "code_required": bool(SIGNUP_CODE)}
+    return {"open": ALLOW_SIGNUP or db.count_users() == 0}
 
 
 def clean_username(username: str) -> str:
@@ -83,12 +80,10 @@ def birthday_month(user: dict) -> int | None:
     return int(b[5:7]) if b and len(b) >= 7 else None
 
 
-def create_account(username: str, display_name: str, password: str, code: str = "",
+def create_account(username: str, display_name: str, password: str,
                    email: str | None = None, birthday: str | None = None) -> dict:
     if not signup_state()["open"]:
         raise AccountError("New accounts are turned off on this site.")
-    if SIGNUP_CODE and not hmac.compare_digest((code or "").strip(), SIGNUP_CODE):
-        raise AccountError("That invite code isn't right.")
     username = clean_username(username)
     if not USERNAME_RE.match(username):
         raise AccountError("Usernames are 2–30 characters: letters, numbers, - or _.")

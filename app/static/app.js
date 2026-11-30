@@ -317,7 +317,7 @@ $("#signinForm").addEventListener("submit", e => {
 $("#signupForm").addEventListener("submit", e => {
   e.preventDefault(); const f = e.target;
   authSubmit(f, "/api/signup", { username: f.username.value, display_name: f.display_name.value,
-                                 password: f.password.value, code: f.code.value,
+                                 password: f.password.value,
                                  email: f.email.value, birthday: f.birthday.value });
 });
 
@@ -390,7 +390,6 @@ async function init() {
   const me = await api("/api/me");
   state.me = me.user; state.site = me.title; state.theme = me.theme;
   $("#signupTab").hidden = !me.signup.open;
-  $("#codeField").hidden = !me.signup.code_required; $("#codeField").required = me.signup.code_required;
   state.emailReset = me.email_reset; $("#forgotLink").hidden = !me.email_reset;
   await route();
 }
