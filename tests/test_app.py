@@ -404,6 +404,8 @@ def test_first_account_needs_no_invite(tmp_path, monkeypatch):
     monkeypatch.setattr(db, "DB_PATH", str(tmp_path / "f.db"))
     monkeypatch.setattr(accounts, "REQUIRE_INVITE", True)
     db.init()
-    assert accounts.signup_state() == {"open": True, "invite_required": False}
-    accounts.create_account("owner", "Owner", "secret1")
-    assert accounts.signup_state()["invite_required"] is True
+    db.insert_item({"source_url": "u", "track_url": "u", "name": "old"})
+    assert accounts.signup_state() == {"open": True, "invite_required": False, "existing_items": 1}
+    owner = accounts.create_account("owner", "Owner", "secret1")
+    assert accounts.signup_state() == {"open": True, "invite_required": True}
+    assert [i["name"] for i in db.all_items(owner["id"])] == ["old"]

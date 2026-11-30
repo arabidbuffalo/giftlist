@@ -264,6 +264,9 @@ async function showLanding() {
   setHeader(false);
   applyTheme(state.theme, state.site); document.title = state.site;
   $("#authPanel").hidden = !!state.me; $("#signedInPanel").hidden = !state.me;
+  const waiting = !state.me && state.signup.existing_items;
+  $("#claimNotice").hidden = !waiting;
+  if (waiting) $("#claimCount").textContent = `${waiting} ${waiting === 1 ? "item" : "items"}`;
   if (state.me) { $("#whoami").textContent = state.me.display_name; $("#openMine").href = `/u/${state.me.username}`; }
   const users = await api("/api/users");
   $("#directory").innerHTML = users.length
@@ -298,6 +301,7 @@ function showAuthForm(which) {
   document.querySelectorAll("[data-tab]").forEach(x => x.setAttribute("aria-selected", x.dataset.tab === which));
 }
 document.querySelectorAll("[data-tab]").forEach(t => t.addEventListener("click", () => showAuthForm(t.dataset.tab)));
+$("#claimBtn").addEventListener("click", () => { showAuthForm("signup"); $("#signupForm").display_name.focus(); });
 $("#forgotLink").addEventListener("click", e => {
   e.preventDefault(); $("#forgotForm").who.value = $("#signinForm").username.value; showAuthForm("forgot");
 });
@@ -316,7 +320,9 @@ async function authSubmit(form, path, body) {
   err.hidden = true; btn.disabled = true;
   try {
     const r = await api(path, { method: "POST", body });
-    state.me = r.user; form.reset(); go(`/u/${r.user.username}`);
+    state.me = r.user; form.reset();
+    if (state.signup.existing_items) state.signup = (await api("/api/me")).signup;   // the old list is claimed now
+    go(`/u/${r.user.username}`);
   } catch (e) { err.hidden = false; err.textContent = e.message; }
   finally { btn.disabled = false; }
 }

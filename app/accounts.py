@@ -52,7 +52,10 @@ def check_password(password: str, stored: str) -> bool:
 
 def signup_state() -> dict:
     first = db.count_users() == 0
-    return {"open": ALLOW_SIGNUP or first, "invite_required": REQUIRE_INVITE and not first}
+    state = {"open": ALLOW_SIGNUP or first, "invite_required": REQUIRE_INVITE and not first}
+    if first:
+        state["existing_items"] = db.count_unowned_items()   # list from before accounts, waiting for its owner
+    return state
 
 
 # ---------------------------------------------------------------- invites

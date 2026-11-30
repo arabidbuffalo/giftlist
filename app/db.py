@@ -145,6 +145,11 @@ def all_items(user_id: int | None = None) -> list[dict]:
 
 # ---------------------------------------------------------------- users
 
+def count_unowned_items() -> int:
+    with _lock, conn() as c:
+        return c.execute("SELECT COUNT(*) FROM items WHERE user_id IS NULL").fetchone()[0]
+
+
 def count_users() -> int:
     with _lock, conn() as c:
         return c.execute("SELECT COUNT(*) FROM users").fetchone()[0]

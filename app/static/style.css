@@ -222,3 +222,4 @@ details.pw label { margin-bottom: 10px; }
   .bar { flex-wrap: wrap; }
   .bar-actions { flex-wrap: wrap; justify-content: flex-end; }
 }
+.panel.notice { border: 2px solid var(--accent); }
