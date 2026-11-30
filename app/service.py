@@ -63,7 +63,7 @@ def _fields_from(p: Product) -> dict:
     }
 
 
-def add_item(url: str, notes: str = "") -> dict:
+def add_item(url: str, notes: str = "", user_id: int | None = None) -> dict:
     url = url.strip()
     if not url.startswith("http"):
         url = "https://" + url
@@ -73,7 +73,7 @@ def add_item(url: str, notes: str = "") -> dict:
     except FetchError as e:
         track = scraper.clean_amazon_url(getattr(e, "final_url", "") or url) if amazon else url
         item_id = db.insert_item({
-            "source_url": url, "track_url": track, "store": scraper.store_name(track),
+            "user_id": user_id, "source_url": url, "track_url": track, "store": scraper.store_name(track),
             "name": "Amazon item (couldn't read the page)" if amazon else scraper.store_name(url),
             "notes": notes, "amazon_url": track if amazon else None, "last_checked": db.now(),
             "last_error": f"{e} Edit the name and price by hand, or tap Check price later.",
@@ -82,6 +82,7 @@ def add_item(url: str, notes: str = "") -> dict:
 
     fields = _fields_from(src)
     fields.update({
+        "user_id": user_id,
         "source_url": url,
         "amazon_url": src.url if src.is_amazon else None,
         "name": scraper.display_name(src) or src.store,
@@ -137,8 +138,8 @@ def set_variant(item_id: int, key: str) -> dict | None:
     return refresh_item(item_id, adopt=True)
 
 
-def refresh_all() -> None:
-    items = [i for i in db.all_items() if not i["purchased"]]
+def refresh_all(user_id: int | None = None) -> None:
+    items = [i for i in db.all_items(user_id) if not i["purchased"]]
     log.info("refreshing %d items", len(items))
     for i, item in enumerate(items):
         try:

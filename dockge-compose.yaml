@@ -10,8 +10,8 @@ services:
     volumes:
       - /mnt/POOL/apps/giftlist/data:/data
     environment:
-      LIST_TITLE: "My Wishlist"
-      ADMIN_PASSWORD: "change-me"
+      SITE_TITLE: "Wishlists"            # heading on the sign-in page
+      SIGNUP_CODE: "change-me"          # needed to create an account
       REFRESH_HOURS: "12"
       SALE_DROP_PERCENT: "5"
       TZ: "America/Chicago"

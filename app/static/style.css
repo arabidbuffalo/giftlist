@@ -167,3 +167,28 @@ header::after { content: ""; position: absolute; left: 0; right: 0; bottom: -5px
   .star.prio-2 { color: #ffd36b; background: #3a3015; border-color: #7a6020; }
   .card.prio-card-2:not(.on-sale) { border-color: #7a6020; }
 }
+
+/* ---- Landing page, account links ---- */
+a.btn { display: inline-flex; align-items: center; font-weight: 600; border-radius: 10px; padding: 10px 16px;
+  background: var(--accent); color: var(--accent-ink); text-decoration: none; white-space: nowrap; }
+a.btn.ghost { background: transparent; color: var(--ink); border: 1px solid var(--line); padding: 8px 12px; font-weight: 500; }
+[hidden] { display: none !important; }
+#landing { max-width: 460px; display: flex; flex-direction: column; gap: 16px; padding-top: 24px; }
+.panel { background: var(--card); border: 1px solid var(--line); border-radius: var(--radius); box-shadow: var(--shadow); padding: 18px; }
+.panel h2 { margin: 0 0 4px; font-size: 1.1rem; }
+.panel p { margin: 0 0 12px; }
+.stack { display: flex; flex-direction: column; gap: 10px; }
+.tabs { display: flex; gap: 6px; margin-bottom: 14px; border-bottom: 1px solid var(--line); }
+.tabs button { background: none; color: var(--muted); border-radius: 0; padding: 8px 4px; margin-right: 12px;
+  border-bottom: 2px solid transparent; }
+.tabs button[aria-selected="true"] { color: var(--ink); border-bottom-color: var(--accent); }
+.directory { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 8px; }
+.directory a { display: flex; justify-content: space-between; align-items: center; gap: 10px; padding: 12px 14px;
+  border: 1px solid var(--line); border-radius: 10px; text-decoration: none; color: inherit; background: var(--bg); }
+.directory a:hover { border-color: var(--accent); }
+.directory .who { font-weight: 600; }
+#acctLink { word-break: break-all; color: var(--accent); }
+@media (max-width: 699px) {
+  #landing { padding-top: 14px; }
+  .bar-actions a.btn.ghost { padding: 5px 9px; font-size: .8rem; }
+}

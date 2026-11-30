@@ -48,6 +48,19 @@ CREATE TABLE IF NOT EXISTS price_history (
     checked_at TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_hist_item ON price_history(item_id, checked_at);
+CREATE TABLE IF NOT EXISTS users (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    username TEXT NOT NULL UNIQUE,     -- lowercase, used in the list's address (/u/<username>)
+    display_name TEXT NOT NULL,
+    password_hash TEXT NOT NULL,
+    is_admin INTEGER DEFAULT 0,
+    created_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS sessions (
+    token_hash TEXT PRIMARY KEY,
+    user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    created_at TEXT NOT NULL
+);
 """
 
 
@@ -67,9 +80,10 @@ def init() -> None:
     with _lock, conn() as c:
         c.executescript(SCHEMA)
         have = {r["name"] for r in c.execute("PRAGMA table_info(items)")}
-        for col in ("variant_key", "variants"):
+        for col, typ in (("variant_key", "TEXT"), ("variants", "TEXT"), ("user_id", "INTEGER")):
             if col not in have:  # database created by an older version
-                c.execute(f"ALTER TABLE items ADD COLUMN {col} TEXT")
+                c.execute(f"ALTER TABLE items ADD COLUMN {col} {typ}")
+        c.execute("CREATE INDEX IF NOT EXISTS idx_items_user ON items(user_id)")
 
 
 def insert_item(fields: dict) -> int:
@@ -100,10 +114,88 @@ def get_item(item_id: int) -> dict | None:
     return dict(r) if r else None
 
 
-def all_items() -> list[dict]:
+def all_items(user_id: int | None = None) -> list[dict]:
+    """Every item, or one person's list when user_id is given."""
+    q, args = "SELECT * FROM items", ()
+    if user_id is not None:
+        q, args = q + " WHERE user_id=?", (user_id,)
     with _lock, conn() as c:
-        rows = c.execute("SELECT * FROM items ORDER BY purchased, priority DESC, id DESC").fetchall()
+        rows = c.execute(q + " ORDER BY purchased, priority DESC, id DESC", args).fetchall()
     return [dict(r) for r in rows]
+
+
+# ---------------------------------------------------------------- users
+
+def count_users() -> int:
+    with _lock, conn() as c:
+        return c.execute("SELECT COUNT(*) FROM users").fetchone()[0]
+
+
+def create_user(username: str, display_name: str, password_hash: str) -> dict:
+    """Create an account. The first account becomes the admin and takes over any list made before accounts existed."""
+    with _lock, conn() as c:
+        first = c.execute("SELECT COUNT(*) FROM users").fetchone()[0] == 0
+        cur = c.execute("INSERT INTO users (username, display_name, password_hash, is_admin, created_at) VALUES (?,?,?,?,?)",
+                        (username, display_name, password_hash, int(first), now()))
+        uid = cur.lastrowid
+        if first:
+            c.execute("UPDATE items SET user_id=? WHERE user_id IS NULL", (uid,))
+    return get_user(uid)
+
+
+def get_user(user_id: int) -> dict | None:
+    with _lock, conn() as c:
+        r = c.execute("SELECT * FROM users WHERE id=?", (user_id,)).fetchone()
+    return dict(r) if r else None
+
+
+def user_by_name(username: str) -> dict | None:
+    with _lock, conn() as c:
+        r = c.execute("SELECT * FROM users WHERE username=?", ((username or "").lower(),)).fetchone()
+    return dict(r) if r else None
+
+
+def list_users() -> list[dict]:
+    """Directory for the landing page: everyone with how many open items they have."""
+    with _lock, conn() as c:
+        rows = c.execute("""SELECT u.username, u.display_name,
+                                   (SELECT COUNT(*) FROM items i WHERE i.user_id=u.id AND i.purchased=0) AS items
+                            FROM users u ORDER BY LOWER(u.display_name)""").fetchall()
+    return [dict(r) for r in rows]
+
+
+def update_user(user_id: int, fields: dict) -> None:
+    sets = ",".join(f"{k}=?" for k in fields)
+    with _lock, conn() as c:
+        c.execute(f"UPDATE users SET {sets} WHERE id=?", [*fields.values(), user_id])
+
+
+def delete_user(user_id: int) -> None:
+    with _lock, conn() as c:
+        c.execute("DELETE FROM items WHERE user_id=?", (user_id,))
+        c.execute("DELETE FROM users WHERE id=?", (user_id,))
+
+
+def add_session(token_hash: str, user_id: int) -> None:
+    with _lock, conn() as c:
+        c.execute("INSERT INTO sessions (token_hash, user_id, created_at) VALUES (?,?,?)", (token_hash, user_id, now()))
+
+
+def session_user(token_hash: str) -> dict | None:
+    with _lock, conn() as c:
+        r = c.execute("SELECT u.* FROM sessions s JOIN users u ON u.id=s.user_id WHERE s.token_hash=?",
+                      (token_hash,)).fetchone()
+    return dict(r) if r else None
+
+
+def delete_session(token_hash: str) -> None:
+    with _lock, conn() as c:
+        c.execute("DELETE FROM sessions WHERE token_hash=?", (token_hash,))
+
+
+def delete_user_sessions(user_id: int, keep: str | None = None) -> None:
+    with _lock, conn() as c:
+        c.execute("DELETE FROM sessions WHERE user_id=? AND token_hash IS NOT ?", (user_id, keep))
 
 
 def add_price(item_id: int, price: float, list_price: float | None) -> None:

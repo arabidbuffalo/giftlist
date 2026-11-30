@@ -12,10 +12,14 @@
   <div class="bar">
     <h1 id="title">Wishlist</h1>
     <div class="bar-actions">
+      <a id="allLists" class="ghost btn" href="/" data-nav hidden>All lists</a>
       <button id="refreshAll" class="ghost admin-only" title="Check all prices now">↻ Prices</button>
-      <button id="loginBtn" class="ghost">Sign in</button>
+      <a id="myListBtn" class="ghost btn" href="/" data-nav hidden>My list</a>
+      <button id="accountBtn" class="ghost" hidden>Account</button>
+      <a id="signInBtn" class="ghost btn" href="/" data-nav hidden>Sign in</a>
     </div>
   </div>
+  <div id="listHeader" hidden>
   <form id="addForm" class="admin-only">
     <input id="addUrl" type="url" inputmode="url" placeholder="Paste a product link…" required autocomplete="off">
     <button type="submit" id="addBtn">Add</button>
@@ -32,11 +36,46 @@
     </select>
     <span id="count" class="muted"></span>
   </div>
+  </div>
 </header>
 
-<main>
+<main id="landing" hidden>
+  <section class="panel" id="authPanel">
+    <div class="tabs" role="tablist">
+      <button type="button" role="tab" data-tab="signin" aria-selected="true">Sign in</button>
+      <button type="button" role="tab" data-tab="signup" aria-selected="false" id="signupTab">Create account</button>
+    </div>
+    <form id="signinForm" class="stack">
+      <input name="username" placeholder="Username" autocomplete="username" autocapitalize="none" required>
+      <input name="password" type="password" placeholder="Password" autocomplete="current-password" required>
+      <button>Sign in</button>
+      <p class="status error" hidden></p>
+    </form>
+    <form id="signupForm" class="stack" hidden>
+      <input name="display_name" placeholder="Your name (shown on your list)" autocomplete="name" maxlength="40">
+      <input name="username" placeholder="Username (letters and numbers)" autocomplete="username" autocapitalize="none"
+             pattern="[A-Za-z0-9][A-Za-z0-9_\-]{1,29}" required>
+      <input name="password" type="password" placeholder="Password (6+ characters)" autocomplete="new-password" minlength="6" required>
+      <input name="code" placeholder="Invite code" autocomplete="off" autocapitalize="none" id="codeField">
+      <button>Create account</button>
+      <p class="status error" hidden></p>
+    </form>
+  </section>
+  <section class="panel" id="signedInPanel" hidden>
+    <p>Signed in as <b id="whoami"></b>.</p>
+    <a class="btn" id="openMine" href="/" data-nav>Open my list</a>
+  </section>
+  <section class="panel">
+    <h2>Just looking?</h2>
+    <p class="muted small">Pick someone's wishlist. No account needed.</p>
+    <ul id="directory" class="directory"></ul>
+  </section>
+</main>
+
+<main id="listView" hidden>
+  <p id="notFound" class="empty" hidden>There's no list with that name. <a href="/" data-nav>See all lists</a></p>
   <section id="grid" class="grid"></section>
-  <p id="empty" class="empty" hidden>Nothing here yet. Paste a product link above to add your first gift idea.</p>
+  <p id="empty" class="empty" hidden></p>
   <details id="purchasedWrap" hidden>
     <summary>Purchased <span id="purchasedCount"></span></summary>
     <section id="purchasedGrid" class="grid"></section>
@@ -73,14 +112,19 @@
   </form>
 </dialog>
 
-<dialog id="loginDlg">
-  <form method="dialog" id="loginForm">
-    <h2>Sign in to edit</h2>
-    <input name="password" type="password" placeholder="Password" autocomplete="current-password">
-    <p class="status error" id="loginErr" hidden></p>
+<dialog id="accountDlg">
+  <form method="dialog" id="accountForm">
+    <h2>Account</h2>
+    <p class="muted small">Signed in as <b id="acctName"></b>. Your list's address: <a id="acctLink" data-nav></a></p>
+    <label>Current password <input name="current" type="password" autocomplete="current-password"></label>
+    <label>New password <input name="new" type="password" autocomplete="new-password" minlength="6"></label>
+    <p class="status" hidden></p>
+    <div class="dlg-actions wrap">
+      <button type="button" class="ghost danger" id="signOutBtn">Sign out</button>
+    </div>
     <div class="dlg-actions">
-      <button type="button" class="ghost" data-close>Cancel</button>
-      <button value="ok">Sign in</button>
+      <button type="button" class="ghost" data-close>Close</button>
+      <button value="save">Change password</button>
     </div>
   </form>
 </dialog>

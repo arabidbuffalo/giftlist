@@ -1,6 +1,7 @@
 # Gift List
 
-A self-hosted wishlist. Paste a product link and it pulls in the name, picture and price.
+Self-hosted wishlists for the whole family. Everyone gets an account and their own list; anyone
+can view a list as a guest without signing up. Paste a product link and it pulls in the name, picture and price.
 Prices are re-checked automatically, and anything on sale gets a red **SALE −xx%** badge.
 
 When a page sells several versions (CD and vinyl, colors, sizes), it tracks the version your link
@@ -12,12 +13,15 @@ Needs Docker with Compose.
 
 ```bash
 # copy this folder to your server, then:
-nano docker-compose.yml        # set ADMIN_PASSWORD and LIST_TITLE
+nano docker-compose.yml        # set SIGNUP_CODE (invite code for new accounts)
 docker compose up -d --build
 ```
 
-Open `http://<server-ip>:8080`. Click **Sign in** and enter your password to add and edit items.
-Anyone without the password can view the list but not change it, so you can share the link with family.
+Open `http://<server-ip>:8080`. The first page lets people sign in, create an account (they need
+the invite code, `SIGNUP_CODE`), or pick someone's list to view as a guest. Each list has its own
+address, `http://<server-ip>:8080/u/<username>`, that you can send to family.
+
+The **first account created** becomes the admin and takes over any list made before accounts existed.
 
 Everything is stored in `./data` (SQLite database + cached product images). Back up that folder.
 
@@ -56,8 +60,9 @@ If port 8080 is already in use, change the left side of the port line, e.g. `"80
 
 | Variable | Default | What it does |
 |---|---|---|
-| `ADMIN_PASSWORD` | *(empty)* | Password for editing. **Empty = anyone can edit.** |
-| `LIST_TITLE` | My Wishlist | Heading on the page |
+| `SIGNUP_CODE` | *(empty)* | Invite code needed to create an account. **Empty = anyone can sign up.** (Older installs: `ADMIN_PASSWORD` is used as the code if this isn't set.) |
+| `ALLOW_SIGNUP` | true | Set to `false` to stop new accounts once everyone has one |
+| `SITE_TITLE` | Wishlists | Heading on the sign-in page |
 | `THEME` | auto | `auto` = Christmas look in Nov–Dec, birthday look in March, normal otherwise. Or force `christmas`, `birthday` or `default`. |
 | `REFRESH_HOURS` | 12 | How often all prices are re-checked (0 = never) |
 | `SALE_DROP_PERCENT` | 5 | A price this % below the item's usual price counts as a sale |
@@ -88,10 +93,22 @@ The small line next to each store name is the item's recent price trend.
   enter the price by hand.
 - Checks are spaced a few seconds apart so stores don't treat it as a bot.
 
+## Accounts
+
+- **Signed in** you can add and edit items on your own list only. Others' lists are read-only.
+- **Purchased** items are hidden from everyone but the list's owner.
+- **Account** (top right) changes your password or signs you out. Changing it signs out your other devices.
+- **Forgot a password?** From the server's shell:
+  ```bash
+  docker exec -it giftlist python -m app.manage list
+  docker exec -it giftlist python -m app.manage reset-password <username>
+  docker exec -it giftlist python -m app.manage delete-user <username>
+  ```
+
 ## Remote access
 
 To reach it from outside your home, put it behind a reverse proxy with HTTPS (Caddy, Nginx Proxy
-Manager, Traefik), or use Tailscale / Cloudflare Tunnel. Set a strong `ADMIN_PASSWORD` first.
+Manager, Traefik), or use Tailscale / Cloudflare Tunnel. Set a `SIGNUP_CODE` first so strangers can't create accounts.
 
 ## Development
 

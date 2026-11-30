@@ -1,8 +1,6 @@
 from __future__ import annotations
 
-import hashlib
 import json
-import hmac
 import logging
 import os
 from contextlib import asynccontextmanager
@@ -13,15 +11,13 @@ from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
-from . import db, service
+from . import accounts, db, service
 
 logging.basicConfig(level=os.environ.get("LOG_LEVEL", "INFO"), format="%(asctime)s %(levelname)s %(name)s: %(message)s")
 log = logging.getLogger("giftlist")
 
-ADMIN_PASSWORD = os.environ.get("ADMIN_PASSWORD", "")
-SECRET = (os.environ.get("SECRET_KEY") or ADMIN_PASSWORD or "giftlist").encode()
 REFRESH_HOURS = float(os.environ.get("REFRESH_HOURS", "12"))
-LIST_TITLE = os.environ.get("LIST_TITLE", "My Wishlist")
+SITE_TITLE = os.environ.get("SITE_TITLE") or "Wishlists"  # heading on the landing page
 THEME = os.environ.get("THEME", "auto").lower()  # auto / christmas / birthday / default
 HERE = os.path.dirname(__file__)
 
@@ -54,45 +50,98 @@ async def unexpected_error(request: Request, exc: Exception):
     return JSONResponse({"detail": f"Something went wrong: {msg}"}, status_code=500)
 
 
-# ---------------------------------------------------------------- auth
+# ---------------------------------------------------------------- accounts
 
-def _token() -> str:
-    return hmac.new(SECRET, b"admin:" + ADMIN_PASSWORD.encode(), hashlib.sha256).hexdigest()
-
-
-def is_admin(request: Request) -> bool:
-    if not ADMIN_PASSWORD:
-        return True
-    return hmac.compare_digest(request.cookies.get("gl_auth", ""), _token())
+def current_user(request: Request) -> dict | None:
+    return accounts.user_for_token(request.cookies.get(accounts.COOKIE))
 
 
-def require_admin(request: Request) -> None:
-    if not is_admin(request):
-        raise HTTPException(401, "Sign in to edit the list")
+def require_user(request: Request) -> dict:
+    user = current_user(request)
+    if not user:
+        raise HTTPException(401, "Sign in first")
+    return user
+
+
+def _set_session(response: Response, request: Request, user_id: int) -> None:
+    response.set_cookie(accounts.COOKIE, accounts.start_session(user_id), max_age=60 * 60 * 24 * 365,
+                        httponly=True, samesite="lax", secure=request.url.scheme == "https")
+
+
+def _client(request: Request) -> str:
+    return request.client.host if request.client else "?"
+
+
+class SignUp(BaseModel):
+    username: str
+    display_name: str = ""
+    password: str
+    code: str = ""
 
 
 class Login(BaseModel):
+    username: str
     password: str
 
 
+class PasswordChange(BaseModel):
+    current: str
+    new: str
+
+
+@app.post("/api/signup")
+def signup(body: SignUp, request: Request, response: Response):
+    key = "signup:" + _client(request)
+    if accounts.too_many_attempts(key):
+        raise HTTPException(429, "Too many tries. Wait a few minutes and try again.")
+    try:
+        user = accounts.create_account(body.username, body.display_name, body.password, body.code)
+    except accounts.AccountError as e:
+        accounts.record_failure(key)
+        raise HTTPException(400, str(e))
+    _set_session(response, request, user["id"])
+    return {"user": accounts.public(user)}
+
+
 @app.post("/api/login")
-def login(body: Login, response: Response):
-    if not ADMIN_PASSWORD or not hmac.compare_digest(body.password, ADMIN_PASSWORD):
-        raise HTTPException(401, "Wrong password")
-    response.set_cookie("gl_auth", _token(), max_age=60 * 60 * 24 * 365, httponly=True, samesite="lax")
-    return {"ok": True}
+def login(body: Login, request: Request, response: Response):
+    key = "login:" + _client(request)
+    if accounts.too_many_attempts(key):
+        raise HTTPException(429, "Too many wrong tries. Wait a few minutes and try again.")
+    user = accounts.authenticate(body.username, body.password)
+    if not user:
+        accounts.record_failure(key)
+        raise HTTPException(401, "Wrong username or password")
+    _set_session(response, request, user["id"])
+    return {"user": accounts.public(user)}
 
 
 @app.post("/api/logout")
-def logout(response: Response):
-    response.delete_cookie("gl_auth")
+def logout(request: Request, response: Response):
+    accounts.end_session(request.cookies.get(accounts.COOKIE))
+    response.delete_cookie(accounts.COOKIE)
+    return {"ok": True}
+
+
+@app.post("/api/account/password")
+def change_password(body: PasswordChange, request: Request):
+    user = require_user(request)
+    try:
+        accounts.change_password(user, body.current, body.new, keep_token=request.cookies.get(accounts.COOKIE))
+    except accounts.AccountError as e:
+        raise HTTPException(400, str(e))
     return {"ok": True}
 
 
 @app.get("/api/me")
 def me(request: Request):
-    return {"admin": is_admin(request), "auth_enabled": bool(ADMIN_PASSWORD), "title": LIST_TITLE, "theme": THEME,
-            "refresh_hours": REFRESH_HOURS}
+    return {"user": accounts.public(current_user(request)), "title": SITE_TITLE, "theme": THEME,
+            "signup": accounts.signup_state(), "refresh_hours": REFRESH_HOURS}
+
+
+@app.get("/api/users")
+def users():
+    return db.list_users()
 
 
 # ---------------------------------------------------------------- items
@@ -107,9 +156,27 @@ def _present(item: dict) -> dict:
             "history": [{"p": h["price"], "t": h["checked_at"]} for h in hist[-30:]]}
 
 
-@app.get("/api/items")
-def list_items():
-    return [_present(i) for i in db.all_items()]
+@app.get("/api/lists/{username}")
+def get_list(username: str, request: Request):
+    owner = db.user_by_name(username)
+    if not owner:
+        raise HTTPException(404, "There's no list with that name.")
+    viewer = current_user(request)
+    is_owner = bool(viewer and viewer["id"] == owner["id"])
+    items = db.all_items(owner["id"])
+    if not is_owner:
+        items = [i for i in items if not i["purchased"]]  # purchased items are the owner's business
+    return {"owner": {"username": owner["username"], "display_name": owner["display_name"]},
+            "is_owner": is_owner, "items": [_present(i) for i in items]}
+
+
+def own_item(item_id: int, request: Request) -> dict:
+    """The item, if it belongs to the signed-in person; otherwise 401/404."""
+    user = require_user(request)
+    item = db.get_item(item_id)
+    if not item or item.get("user_id") != user["id"]:
+        raise HTTPException(404, "That item isn't on your list.")
+    return item
 
 
 class NewItem(BaseModel):
@@ -117,11 +184,12 @@ class NewItem(BaseModel):
     notes: str = ""
 
 
-@app.post("/api/items", dependencies=[Depends(require_admin)])
-def add_item(body: NewItem):
+@app.post("/api/items")
+def add_item(body: NewItem, request: Request):
+    user = require_user(request)
     if not body.url.strip():
         raise HTTPException(400, "Paste a product link")
-    return _present(service.add_item(body.url, body.notes))
+    return _present(service.add_item(body.url, body.notes, user_id=user["id"]))
 
 
 class ItemPatch(BaseModel):
@@ -136,18 +204,16 @@ class ItemPatch(BaseModel):
     variant_key: str | None = None
 
 
-@app.patch("/api/items/{item_id}", dependencies=[Depends(require_admin)])
-def edit_item(item_id: int, body: ItemPatch):
-    item = db.get_item(item_id)
-    if not item:
-        raise HTTPException(404)
+@app.patch("/api/items/{item_id}")
+def edit_item(item_id: int, body: ItemPatch, request: Request):
+    item = own_item(item_id, request)
     upd: dict = {}
     if body.name is not None:
         upd.update(name=body.name.strip(), name_locked=1)
     if body.notes is not None:
         upd["notes"] = body.notes
     if body.priority is not None:
-        upd["priority"] = body.priority
+        upd["priority"] = max(0, min(2, body.priority))
     if body.purchased is not None:
         upd["purchased"] = int(body.purchased)
     if body.image is not None:
@@ -155,7 +221,8 @@ def edit_item(item_id: int, body: ItemPatch):
     if body.price is not None:
         upd.update(price=body.price, list_price=None, last_error=None)
         db.add_price(item_id, body.price, None)
-    db.update_item(item_id, upd)
+    if upd:
+        db.update_item(item_id, upd)
 
     new_url = None
     if body.use_amazon and item["amazon_url"]:
@@ -170,25 +237,27 @@ def edit_item(item_id: int, body: ItemPatch):
     return _present(db.get_item(item_id))
 
 
-@app.post("/api/items/{item_id}/refresh", dependencies=[Depends(require_admin)])
-def refresh(item_id: int):
-    item = service.refresh_item(item_id)
-    if not item:
-        raise HTTPException(404)
-    return _present(item)
+@app.post("/api/items/{item_id}/refresh")
+def refresh(item_id: int, request: Request):
+    own_item(item_id, request)
+    return _present(service.refresh_item(item_id))
 
 
-@app.delete("/api/items/{item_id}", dependencies=[Depends(require_admin)])
-def remove(item_id: int):
+@app.delete("/api/items/{item_id}")
+def remove(item_id: int, request: Request):
+    own_item(item_id, request)
     db.delete_item(item_id)
     return {"ok": True}
 
 
-@app.post("/api/refresh-all", dependencies=[Depends(require_admin)])
-def refresh_all():
-    scheduler.add_job(service.refresh_all, id="refresh-now", replace_existing=True) if scheduler.running \
-        else service.refresh_all()
-    return {"ok": True, "message": "Refreshing prices in the background"}
+@app.post("/api/refresh-all")
+def refresh_all(request: Request):
+    user = require_user(request)
+    if scheduler.running:
+        scheduler.add_job(service.refresh_all, args=[user["id"]], id=f"refresh-now-{user['id']}", replace_existing=True)
+    else:
+        service.refresh_all(user["id"])
+    return {"ok": True, "message": "Checking your prices in the background"}
 
 
 @app.get("/healthz")
@@ -209,5 +278,6 @@ app.mount("/static", StaticFiles(directory=os.path.join(HERE, "static")), name="
 
 
 @app.get("/")
-def index():
-    return FileResponse(os.path.join(HERE, "static", "index.html"))
+@app.get("/u/{username}")
+def index(username: str | None = None):
+    return FileResponse(os.path.join(HERE, "static", "index.html"), headers={"Cache-Control": "no-cache"})

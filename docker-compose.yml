@@ -8,8 +8,8 @@ services:
     volumes:
       - ./data:/data
     environment:
-      LIST_TITLE: "My Wishlist"
-      ADMIN_PASSWORD: "change-me"      # people without it can view but not edit
+      SITE_TITLE: "Wishlists"            # heading on the sign-in page
+      SIGNUP_CODE: "change-me"          # needed to create an account
       REFRESH_HOURS: "12"              # how often prices are re-checked
       SALE_DROP_PERCENT: "5"           # % below usual price that counts as a sale
       TZ: "America/Chicago"

@@ -1,5 +1,6 @@
 const $ = (s, el = document) => el.querySelector(s);
-const state = { items: [], admin: false, editing: null };
+// state.admin = "the signed-in person owns the list on screen" (edit controls show only then)
+const state = { items: [], admin: false, editing: null, me: null, owner: null, site: "Wishlists", theme: "auto" };
 
 async function api(path, opts = {}) {
   const r = await fetch(path, {
@@ -90,6 +91,8 @@ function render() {
   if (by) active = [...active].sort(by);
   $("#grid").innerHTML = active.map(card).join("");
   $("#empty").hidden = state.items.length > 0;
+  $("#empty").textContent = state.admin ? "Nothing here yet. Paste a product link above to add your first gift idea."
+                                        : "Nothing on this list yet.";
   const nSale = state.items.filter(i => !i.purchased && i.on_sale).length;
   $("#count").textContent = `${state.items.length - bought.length} items` + (nSale ? ` · ${nSale} on sale` : "");
   $("#purchasedWrap").hidden = !bought.length || !state.admin;
@@ -97,10 +100,7 @@ function render() {
   $("#purchasedGrid").innerHTML = bought.map(card).join("");
 }
 
-async function load() {
-  state.items = await api("/api/items");
-  render();
-}
+const possessive = n => n.endsWith("s") ? `${n}’` : `${n}’s`;
 
 function upsert(item) {
   const i = state.items.findIndex(x => x.id === item.id);
@@ -205,17 +205,107 @@ form.addEventListener("click", async e => {
   finally { btn.disabled = false; btn.textContent = label; }
 });
 
-// ---- auth
-$("#loginBtn").addEventListener("click", async () => {
-  if (state.admin && state.authEnabled) { await api("/api/logout", { method: "POST" }); return init(); }
-  $("#loginErr").hidden = true; $("#loginDlg").showModal();
+// ---- pages: "/" = sign in + list directory, "/u/<username>" = someone's list
+function go(path) { history.pushState(null, "", path); route(); }
+document.addEventListener("click", e => {
+  const a = e.target.closest?.("a[data-nav]");
+  if (!a || e.metaKey || e.ctrlKey) return;
+  e.preventDefault(); go(a.getAttribute("href"));
 });
-$("#loginForm").addEventListener("submit", async e => {
-  e.preventDefault();
+addEventListener("popstate", route);
+
+function route() {
+  const m = location.pathname.match(/^\/u\/([^/]+)/);
+  return m ? showList(decodeURIComponent(m[1])) : showLanding();
+}
+
+function setHeader(onList) {
+  const me = state.me, mine = me && state.owner && state.owner.username === me.username;
+  $("#listHeader").hidden = !onList;
+  $("#allLists").hidden = !onList;
+  $("#myListBtn").hidden = !me || mine || !onList;
+  if (me) $("#myListBtn").href = `/u/${me.username}`;
+  $("#accountBtn").hidden = !me;
+  $("#signInBtn").hidden = !!me || !onList;
+}
+
+async function showLanding() {
+  state.owner = null; state.admin = false;
+  document.body.classList.remove("admin");
+  $("#landing").hidden = false; $("#listView").hidden = true;
+  setHeader(false);
+  applyTheme(state.theme, state.site); document.title = state.site;
+  $("#authPanel").hidden = !!state.me; $("#signedInPanel").hidden = !state.me;
+  if (state.me) { $("#whoami").textContent = state.me.display_name; $("#openMine").href = `/u/${state.me.username}`; }
+  const users = await api("/api/users");
+  $("#directory").innerHTML = users.length
+    ? users.map(u => `<li><a href="/u/${encodeURIComponent(u.username)}" data-nav><span class="who">${esc(u.display_name)}</span>
+        <span class="muted small">${u.items} ${u.items === 1 ? "idea" : "ideas"}</span></a></li>`).join("")
+    : `<li class="muted small">No lists yet. Create an account to start the first one.</li>`;
+}
+
+async function showList(username) {
+  $("#landing").hidden = true; $("#listView").hidden = false; setStatus("");
+  let data;
+  try { data = await api(`/api/lists/${encodeURIComponent(username)}`); }
+  catch (err) {
+    state.items = []; state.owner = null; setHeader(true);
+    $("#notFound").hidden = false; $("#grid").innerHTML = ""; $("#empty").hidden = true; $("#listHeader").hidden = true;
+    return;
+  }
+  $("#notFound").hidden = true;
+  state.owner = data.owner; state.admin = data.is_owner; state.items = data.items;
+  document.body.classList.toggle("admin", state.admin);
+  const title = `${possessive(data.owner.display_name)} Wishlist`;
+  applyTheme(state.theme, title); document.title = title;
+  setHeader(true);
+  render();
+}
+
+async function load() { if (state.owner) await showList(state.owner.username); }
+
+// sign in / create account
+document.querySelectorAll("[data-tab]").forEach(t => t.addEventListener("click", () => {
+  document.querySelectorAll("[data-tab]").forEach(x => x.setAttribute("aria-selected", x === t));
+  $("#signinForm").hidden = t.dataset.tab !== "signin"; $("#signupForm").hidden = t.dataset.tab !== "signup";
+}));
+async function authSubmit(form, path, body) {
+  const err = $(".status", form), btn = $("button", form);
+  err.hidden = true; btn.disabled = true;
   try {
-    await api("/api/login", { method: "POST", body: { password: e.target.password.value } });
-    $("#loginDlg").close(); e.target.password.value = ""; init();
-  } catch (err) { $("#loginErr").hidden = false; $("#loginErr").textContent = err.message; }
+    const r = await api(path, { method: "POST", body });
+    state.me = r.user; form.reset(); go(`/u/${r.user.username}`);
+  } catch (e) { err.hidden = false; err.textContent = e.message; }
+  finally { btn.disabled = false; }
+}
+$("#signinForm").addEventListener("submit", e => {
+  e.preventDefault(); const f = e.target;
+  authSubmit(f, "/api/login", { username: f.username.value, password: f.password.value });
+});
+$("#signupForm").addEventListener("submit", e => {
+  e.preventDefault(); const f = e.target;
+  authSubmit(f, "/api/signup", { username: f.username.value, display_name: f.display_name.value,
+                                 password: f.password.value, code: f.code.value });
+});
+
+// account dialog
+$("#accountBtn").addEventListener("click", () => {
+  const f = $("#accountForm"); f.reset(); $(".status", f).hidden = true;
+  $("#acctName").textContent = state.me.display_name;
+  const link = `${location.origin}/u/${state.me.username}`;
+  $("#acctLink").href = `/u/${state.me.username}`; $("#acctLink").textContent = link;
+  $("#accountDlg").showModal();
+});
+$("#acctLink").addEventListener("click", () => $("#accountDlg").close());
+$("#accountForm").addEventListener("submit", async e => {
+  e.preventDefault(); const f = e.target, st = $(".status", f);
+  try {
+    await api("/api/account/password", { method: "POST", body: { current: f.current.value, new: f.new.value } });
+    f.reset(); st.className = "status"; st.textContent = "Password changed. Other devices were signed out."; st.hidden = false;
+  } catch (err) { st.className = "status error"; st.textContent = err.message; st.hidden = false; }
+});
+$("#signOutBtn").addEventListener("click", async () => {
+  await api("/api/logout", { method: "POST" }); state.me = null; $("#accountDlg").close(); go("/");
 });
 
 $("#refreshAll").addEventListener("click", async () => {
@@ -256,11 +346,9 @@ applyTheme();   // right away from the date, before the server answers
 
 async function init() {
   const me = await api("/api/me");
-  state.admin = me.admin; state.authEnabled = me.auth_enabled;
-  document.body.classList.toggle("admin", me.admin);
-  applyTheme(me.theme, me.title); document.title = me.title;
-  $("#loginBtn").hidden = !me.auth_enabled;
-  $("#loginBtn").textContent = me.admin ? "Sign out" : "Sign in";
-  await load();
+  state.me = me.user; state.site = me.title; state.theme = me.theme;
+  $("#signupTab").hidden = !me.signup.open;
+  $("#codeField").hidden = !me.signup.code_required; $("#codeField").required = me.signup.code_required;
+  await route();
 }
 init();

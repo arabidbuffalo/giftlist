@@ -20,6 +20,12 @@ def fake_fetch(url):
         raise scraper.FetchError("nope")
     return url, (FX / PAGES[url]).read_text()
 
+def signup(c, name, password="secret1", code="pw"):
+    r = c.post("/api/signup", json={"username": name, "display_name": name.title(), "password": password, "code": code})
+    assert r.status_code == 200, r.text
+    return r.json()["user"]
+
+
 def test_price_parsing():
     assert scraper.parse_price("$1,299.99") == 1299.99
     assert scraper.parse_price("1.299,00 €") == 1299.0
@@ -69,7 +75,7 @@ def test_readonly_db_gives_readable_error(monkeypatch):
     def boom(*a, **k): raise sqlite3.OperationalError("attempt to write a readonly database")
     monkeypatch.setattr(service, "add_item", boom)
     with TestClient(app, raise_server_exceptions=False) as c:
-        c.post("/api/login", json={"password": "pw"})
+        signup(c, "readonly")
         r = c.post("/api/items", json={"url": "https://x.com"})
         assert r.status_code == 500 and "data folder" in r.json()["detail"]
 
@@ -109,7 +115,7 @@ def test_api_end_to_end(monkeypatch):
     monkeypatch.setattr(service, "_save_image", lambda i, u: u)
     with TestClient(app) as c:
         assert c.post("/api/items", json={"url": "x"}).status_code == 401
-        assert c.post("/api/login", json={"password": "pw"}).status_code == 200
+        signup(c, "e2e")
         it = c.post("/api/items", json={"url": "https://www.amazon.com/Sony/dp/B09XS7JWHH/ref=x"}).json()
         assert it["store"] == "amazon.com" and it["price"] == 328.0      # Amazon link is used as-is
         assert it["on_sale"] and it["was_price"] == 399.99
@@ -121,7 +127,7 @@ def test_api_end_to_end(monkeypatch):
         assert bad["name"] == "Hand-made scarf" and bad["price"] == 45
         assert c.post(f"/api/items/{it['id']}/rematch").status_code in (404, 405)
         c.cookies.clear()
-        assert len(c.get("/api/items").json()) >= 3   # guests can view
+        assert len(c.get("/api/lists/e2e").json()["items"]) == 3   # guests can view
         assert c.get("/").status_code == 200
 
 def test_amazon_blocked_adds_placeholder(monkeypatch):
@@ -161,7 +167,7 @@ def test_shopify_version_picker_end_to_end(monkeypatch):
     monkeypatch.setattr(service, "_save_image", lambda i, u: u)
     base = "https://www.lttstore.com/products/screwdriver"
     with TestClient(app) as c:
-        c.post("/api/login", json={"password": "pw"})
+        signup(c, "shopper")
         # link without a version: first in-stock version, and the choice is remembered
         a = c.post("/api/items", json={"url": base}).json()
         assert (a["name"], a["price"], a["variant_key"]) == ("Screwdriver – Orange", 59.99, "222")
@@ -187,3 +193,84 @@ def test_old_database_is_upgraded(tmp_path, monkeypatch):
     db.init()
     it = db.all_items()[0]
     assert it["name"] == "Old item" and "variant_key" in it and "variants" in it
+
+
+def test_accounts_and_separate_lists(monkeypatch):
+    from fastapi.testclient import TestClient
+    from app.main import app
+    monkeypatch.setattr(scraper, "fetch", fake_fetch)
+    monkeypatch.setattr(service, "_save_image", lambda i, u: u)
+    with TestClient(app) as alice, TestClient(app) as bob, TestClient(app) as guest:
+        # invite code and username rules
+        assert alice.post("/api/signup", json={"username": "alice", "password": "secret1", "code": "nope"}).status_code == 400
+        assert alice.post("/api/signup", json={"username": "a b!", "password": "secret1", "code": "pw"}).status_code == 400
+        assert alice.post("/api/signup", json={"username": "alice", "password": "123", "code": "pw"}).status_code == 400
+        signup(alice, "Alice")                                    # usernames are stored lowercase
+        assert bob.post("/api/signup", json={"username": "ALICE", "password": "secret1", "code": "pw"}).status_code == 400
+        signup(bob, "bob")
+        a_item = alice.post("/api/items", json={"url": "https://www.bestbuy.com/site/sony-xm5/6505727.p"}).json()
+        bob.post("/api/items", json={"url": "https://electronics.sony.com/audio/headphones/wh1000xm5"})
+        # each list only has its owner's items; guests can read both
+        assert [i["store"] for i in guest.get("/api/lists/alice").json()["items"]] == ["bestbuy.com"]
+        assert [i["store"] for i in guest.get("/api/lists/bob").json()["items"]] == ["electronics.sony.com"]
+        assert guest.get("/api/lists/alice").json()["is_owner"] is False
+        assert alice.get("/api/lists/alice").json()["is_owner"] is True
+        assert guest.get("/api/lists/nobody").status_code == 404
+        names = {u["username"]: u["items"] for u in guest.get("/api/users").json()}
+        assert names["alice"] == 1 and names["bob"] == 1
+        # nobody can change someone else's items
+        iid = a_item["id"]
+        for c in (bob, guest):
+            assert c.patch(f"/api/items/{iid}", json={"priority": 2}).status_code in (401, 404)
+            assert c.delete(f"/api/items/{iid}").status_code in (401, 404)
+            assert c.post(f"/api/items/{iid}/refresh").status_code in (401, 404)
+        assert alice.patch(f"/api/items/{iid}", json={"priority": 2}).json()["priority"] == 2
+        # purchased items are hidden from everyone but the owner
+        alice.patch(f"/api/items/{iid}", json={"purchased": True})
+        assert guest.get("/api/lists/alice").json()["items"] == []
+        assert len(alice.get("/api/lists/alice").json()["items"]) == 1
+        # sign in / out, wrong password
+        assert guest.post("/api/login", json={"username": "alice", "password": "wrong"}).status_code == 401
+        assert guest.post("/api/login", json={"username": "Alice", "password": "secret1"}).status_code == 200
+        assert guest.get("/api/me").json()["user"]["username"] == "alice"
+        # changing the password signs out other devices but not this one
+        assert alice.post("/api/account/password", json={"current": "secret1", "new": "newpass1"}).status_code == 200
+        assert alice.get("/api/me").json()["user"]["username"] == "alice"
+        assert guest.get("/api/me").json()["user"] is None
+        alice.post("/api/logout")
+        assert alice.get("/api/me").json()["user"] is None
+        # pages are served for both addresses
+        assert guest.get("/").status_code == 200 and guest.get("/u/alice").status_code == 200
+
+
+def test_first_account_takes_over_existing_list(tmp_path, monkeypatch):
+    monkeypatch.setattr(db, "DB_PATH", str(tmp_path / "g.db"))
+    db.init()
+    db.insert_item({"source_url": "u", "track_url": "u", "name": "From before accounts"})
+    from app import accounts
+    first = accounts.create_account("trey", "Trey", "secret1", "pw")
+    second = accounts.create_account("sam", "Sam", "secret1", "pw")
+    assert first["is_admin"] == 1 and second["is_admin"] == 0
+    assert [i["name"] for i in db.all_items(first["id"])] == ["From before accounts"]
+    assert db.all_items(second["id"]) == []
+
+
+def test_login_throttle():
+    from app import accounts
+    key = "test-throttle"
+    for _ in range(accounts.MAX_FAILS):
+        assert not accounts.too_many_attempts(key)
+        accounts.record_failure(key)
+    assert accounts.too_many_attempts(key)
+
+
+def test_manage_reset_password(tmp_path, monkeypatch, capsys):
+    monkeypatch.setattr(db, "DB_PATH", str(tmp_path / "m.db"))
+    from app import accounts, manage
+    db.init()
+    u = accounts.create_account("kim", "Kim", "secret1", "pw")
+    tok = accounts.start_session(u["id"])
+    assert manage.main(["reset-password", "kim", "brandnew1"]) == 0
+    assert accounts.authenticate("kim", "brandnew1") and not accounts.authenticate("kim", "secret1")
+    assert accounts.user_for_token(tok) is None          # signed out everywhere
+    assert manage.main(["list"]) == 0 and "kim" in capsys.readouterr().out
