@@ -42,7 +42,8 @@ function card(it) {
   const sale = it.on_sale;
   const amz = it.amazon_url && it.track_url !== it.amazon_url
     ? ` · <a href="${esc(it.amazon_url)}" target="_blank" rel="noopener">Amazon</a>` : "";
-  const stale = it.last_error ? `<div class="warn">⚠ ${esc(it.last_error)}</div>` : "";
+  const stale = it.last_error && !it.manual ? `<div class="warn">⚠ ${esc(it.last_error)}</div>` : "";
+  const handNote = it.manual ? `<div class="hand muted">${it.price ? "Price entered by hand" : "No price yet"}</div>` : "";
   const oos = it.in_stock === 0 ? `<div class="oos">Out of stock</div>` : "";
   const pr = PRIORITY[it.priority || 0];
   const star = pr.label ? `<span class="star prio-${it.priority}">${pr.icon} ${pr.label}</span>` : "";
@@ -56,7 +57,7 @@ function card(it) {
     <div class="body">
       <a class="name" href="${esc(it.track_url)}" target="_blank" rel="noopener" title="${esc(it.name)}">${esc(it.name || it.store)}</a>
       ${it.notes ? `<div class="notes">${esc(it.notes)}</div>` : ""}
-      ${oos}${stale}
+      ${oos}${stale}${handNote}
       <div class="price-row">
         <span class="price">${it.price ? money(it.price, it.currency) : "—"}</span>
         ${sale && it.was_price ? `<span class="was">${money(it.was_price, it.currency)}</span>` : ""}
@@ -125,6 +126,7 @@ $("#addForm").addEventListener("submit", async e => {
     const item = await api("/api/items", { method: "POST", body: { url } });
     upsert(item);
     $("#addUrl").value = "";
+    if (item.needs_details) { setStatus(""); return openManual(item); }
     let msg = `Added “${esc(item.name)}”.`;
     if (item.variants?.length > 1) {
       const cur = item.variants.find(v => v.key === item.variant_key);
@@ -162,6 +164,7 @@ document.addEventListener("click", e => {
   form.variant_key.innerHTML = vs.map(v => `<option value="${esc(v.key)}">${esc(v.title)} — ${money(v.price, it.currency)}</option>`).join("");
   form.variant_key.value = it.variant_key || "";
   dlg.classList.toggle("has-amz", !!it.amazon_url);
+  $("#editPhotoBtn").textContent = "📷 Upload a photo";
   form.querySelector('[data-act="purchased"]').textContent = it.purchased ? "Move back to list" : "Mark purchased";
   form.querySelector('[data-act="use_amazon"]').hidden = it.track_url === it.amazon_url;
   const ids = [it.brand && `Brand: ${it.brand}`, it.mpn && `Model: ${it.mpn}`, it.gtin && `UPC: ${it.gtin}`].filter(Boolean).join(" · ");
@@ -339,6 +342,76 @@ $("#signupForm").addEventListener("submit", e => {
   authSubmit(f, "/api/signup", { username: f.username.value, display_name: f.display_name.value,
                                  password: f.password.value, invite: f.invite.value,
                                  email: f.email.value, birthday: f.birthday.value });
+});
+
+// ---- fill in by hand when a site can't be read (Etsy and others block automatic reading)
+async function shrinkPhoto(file, max = 1400) {
+  // Phone photos are huge; shrink to a reasonable JPEG before sending. Falls back to the original file.
+  try {
+    const bmp = await createImageBitmap(file);
+    const scale = Math.min(1, max / Math.max(bmp.width, bmp.height));
+    const c = Object.assign(document.createElement("canvas"), { width: Math.round(bmp.width * scale), height: Math.round(bmp.height * scale) });
+    c.getContext("2d").drawImage(bmp, 0, 0, c.width, c.height);
+    return await new Promise(r => c.toBlob(b => r(b || file), "image/jpeg", 0.85));
+  } catch { return file; }
+}
+async function uploadPhoto(itemId, file) {
+  const blob = await shrinkPhoto(file);
+  const r = await fetch(`/api/items/${itemId}/image`, { method: "POST", body: blob, credentials: "same-origin",
+                                                         headers: { "Content-Type": blob.type || "image/jpeg" } });
+  if (!r.ok) { let m = "Couldn't upload the photo"; try { m = (await r.json()).detail || m; } catch {} throw new Error(m); }
+  return r.json();
+}
+
+let manualItem = null, manualFile = null;
+function openManual(item) {
+  manualItem = item; manualFile = null;
+  const f = $("#manualForm"); f.reset(); $(".status", f).hidden = true;
+  f.name.value = item.name || ""; f.price.value = item.price ?? "";
+  const store = item.store || "This store";
+  const blocked = /etsy/i.test(store) || item.read_error;
+  $("#manualWhy").textContent = blocked
+    ? `${store.replace(/^www\./, "")} doesn't let us read this page automatically. Copy what you see on the page.`
+    : `We couldn't find a price on that page. Fill in what you see there.`;
+  $("#manualPreview").hidden = !item.image; if (item.image) $("#manualPreview").src = item.image;
+  $("#manualPhotoBtn").textContent = item.image ? "📷 Change photo" : "📷 Add a photo (optional)";
+  $("#manualDlg").showModal();
+  (f.name.value ? f.price : f.name).focus();
+}
+$("#manualPhotoBtn").addEventListener("click", () => $("#manualPhoto").click());
+$("#manualPhoto").addEventListener("change", e => {
+  manualFile = e.target.files[0] || null;
+  if (manualFile) { $("#manualPreview").src = URL.createObjectURL(manualFile); $("#manualPreview").hidden = false;
+                    $("#manualPhotoBtn").textContent = "📷 Change photo"; }
+});
+$("#manualCancel").addEventListener("click", async () => {
+  await api(`/api/items/${manualItem.id}`, { method: "DELETE" });
+  state.items = state.items.filter(x => x.id !== manualItem.id); render(); $("#manualDlg").close();
+  setStatus("Not added.");
+});
+$("#manualDlg").addEventListener("cancel", e => { e.preventDefault(); $("#manualCancel").click(); });
+$("#manualForm").addEventListener("submit", async e => {
+  e.preventDefault(); const f = e.target, err = $(".status", f), btn = $("#manualSave");
+  btn.disabled = true; err.hidden = true;
+  try {
+    const body = { name: f.name.value.trim() };
+    if (f.price.value !== "") body.price = Number(f.price.value);
+    let item = await api(`/api/items/${manualItem.id}`, { method: "PATCH", body });
+    if (manualFile) item = await uploadPhoto(manualItem.id, manualFile);
+    upsert(item); $("#manualDlg").close();
+    setStatus(`Added “${esc(item.name)}”.`);
+  } catch (x) { err.hidden = false; err.textContent = x.message; }
+  finally { btn.disabled = false; }
+});
+
+$("#editPhotoBtn").addEventListener("click", () => $("#editPhoto").click());
+$("#editPhoto").addEventListener("change", async e => {
+  const file = e.target.files[0]; if (!file) return;
+  const btn = $("#editPhotoBtn"); btn.disabled = true; btn.textContent = "Uploading…";
+  try { const item = await uploadPhoto(state.editing.id, file); upsert(item); state.editing = item;
+        form.image.value = item.image || ""; btn.textContent = "✓ Photo updated"; }
+  catch (x) { alert(x.message); btn.textContent = "📷 Upload a photo"; }
+  finally { btn.disabled = false; e.target.value = ""; }
 });
 
 // temporary password from the admin -> must pick a new one before doing anything else

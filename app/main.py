@@ -346,7 +346,7 @@ def edit_item(item_id: int, body: ItemPatch, request: Request):
     if body.image is not None:
         upd["image"] = body.image.strip() or None
     if body.price is not None:
-        upd.update(price=body.price, list_price=None, last_error=None)
+        upd.update(price=body.price, list_price=None, last_error=None, manual=1)
         db.add_price(item_id, body.price, None)
     if upd:
         db.update_item(item_id, upd)
@@ -361,6 +361,17 @@ def edit_item(item_id: int, body: ItemPatch, request: Request):
         service.refresh_item(item_id)
     elif body.variant_key and body.variant_key != item.get("variant_key"):
         service.set_variant(item_id, body.variant_key)
+    return _present(db.get_item(item_id))
+
+
+@app.post("/api/items/{item_id}/image")
+async def upload_image(item_id: int, request: Request):
+    own_item(item_id, request)
+    data = await request.body()
+    try:
+        service.save_uploaded_image(item_id, data, request.headers.get("content-type", ""))
+    except ValueError as e:
+        raise HTTPException(400, str(e))
     return _present(db.get_item(item_id))
 
 

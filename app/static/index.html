@@ -137,6 +137,10 @@
     <label>Notes (size, color…) <textarea name="notes" rows="2"></textarea></label>
     <label>Tracked link <input name="track_url" type="url"></label>
     <label>Image URL <input name="image"></label>
+    <div class="photo-pick">
+      <button type="button" class="ghost" id="editPhotoBtn">📷 Upload a photo</button>
+      <input type="file" id="editPhoto" accept="image/*" hidden>
+    </div>
     <p class="muted small" id="editMeta"></p>
     <div class="dlg-actions wrap">
       <button type="button" data-act="refresh" class="ghost">↻ Check price</button>
@@ -147,6 +151,25 @@
     <div class="dlg-actions">
       <button type="button" class="ghost" data-close>Cancel</button>
       <button value="save" id="saveBtn">Save</button>
+    </div>
+  </form>
+</dialog>
+
+<dialog id="manualDlg">
+  <form id="manualForm" class="dlg-body">
+    <h2>Fill in the details</h2>
+    <p class="muted small" id="manualWhy"></p>
+    <label class="field">Name <input name="name" required maxlength="200" placeholder="What is it?"></label>
+    <label class="field">Price <input name="price" type="number" step="0.01" min="0" inputmode="decimal" placeholder="0.00"></label>
+    <div class="photo-pick">
+      <img id="manualPreview" alt="" hidden>
+      <button type="button" class="ghost" id="manualPhotoBtn">📷 Add a photo (optional)</button>
+      <input type="file" id="manualPhoto" accept="image/*" hidden>
+    </div>
+    <p class="status error" hidden></p>
+    <div class="dlg-actions">
+      <button type="button" class="ghost" id="manualCancel">Don't add</button>
+      <button id="manualSave">Add to my list</button>
     </div>
   </form>
 </dialog>

@@ -236,3 +236,9 @@ details.pw label { margin-bottom: 10px; }
   border: 2px dashed var(--accent); border-radius: 10px; user-select: all; align-self: flex-start; }
 @media (prefers-color-scheme: dark) { .admin-notice { background: #3a3015; border-color: #7a6020; } }
 @media (max-width: 699px) { .admin-notice { margin: 10px 10px 0; } }
+
+/* ---- Fill in by hand ---- */
+.photo-pick { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.photo-pick img { width: 72px; height: 72px; object-fit: cover; border-radius: 10px; border: 1px solid var(--line); background: #fff; }
+.hand { font-size: .75rem; }
+#manualForm input[name="price"] { font-size: 1.2rem; }

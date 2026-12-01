@@ -71,15 +71,17 @@ def add_item(url: str, notes: str = "", user_id: int | None = None) -> dict:
     try:
         src = scraper.scrape(url)
     except FetchError as e:
+        # The site can't be read (blocked, down, not a product page). Add what we know and let the
+        # person fill in the rest in the box that opens next.
+        log.info("couldn't read %s: %s", url, e)
         track = scraper.clean_amazon_url(getattr(e, "final_url", "") or url) if amazon else url
         item_id = db.insert_item({
             "user_id": user_id, "source_url": url, "track_url": track, "store": scraper.store_name(track),
-            "name": scraper.name_from_url(track) or ("Amazon item (couldn't read the page)" if amazon
-                                                     else scraper.store_name(url)),
+            "name": scraper.name_from_url(track) or "",
             "notes": notes, "amazon_url": track if amazon else None, "last_checked": db.now(),
-            "last_error": str(e) if "by hand" in str(e) else f"{e} Edit the name and price by hand, or tap Check price later.",
+            "manual": 1, "last_error": None,
         })
-        return db.get_item(item_id)
+        return {**db.get_item(item_id), "needs_details": True, "read_error": str(e)}
 
     fields = _fields_from(src)
     fields.update({
@@ -91,7 +93,8 @@ def add_item(url: str, notes: str = "", user_id: int | None = None) -> dict:
         "brand": src.brand, "gtin": src.gtin, "mpn": src.mpn,
         "notes": notes,
         "last_checked": db.now(),
-        "last_error": None if src.price else "Couldn't find a price on the page — you can enter it by hand.",
+        "last_error": None,
+        "manual": 0 if src.price else 1,
     })
     item_id = db.insert_item(fields)
     if src.price:
@@ -99,7 +102,8 @@ def add_item(url: str, notes: str = "", user_id: int | None = None) -> dict:
     img = _save_image(item_id, fields["image"])
     if img != fields["image"]:
         db.update_item(item_id, {"image": img})
-    return db.get_item(item_id)
+    item = db.get_item(item_id)
+    return {**item, "needs_details": True} if not src.price else item
 
 
 def refresh_item(item_id: int, adopt: bool = False) -> dict | None:
@@ -110,7 +114,8 @@ def refresh_item(item_id: int, adopt: bool = False) -> dict | None:
     try:
         p = scraper.scrape(item["track_url"], item.get("variant_key"))
     except FetchError as e:
-        db.update_item(item_id, {"last_error": str(e), "last_checked": db.now()})
+        # Hand-entered items are expected to fail; keep quiet and keep the typed-in price.
+        db.update_item(item_id, {"last_error": None if item.get("manual") else str(e), "last_checked": db.now()})
         return db.get_item(item_id)
     upd = _fields_from(p)
     if not adopt:
@@ -120,9 +125,10 @@ def refresh_item(item_id: int, adopt: bool = False) -> dict | None:
     upd["variant_key"] = p.variant_key or item.get("variant_key")
     if p.price is None:
         upd.pop("price"); upd.pop("list_price")
-        upd["last_error"] = "Couldn't read the price this time; showing the last known price."
+        upd["last_error"] = None if item.get("manual") else "Couldn't read the price this time; showing the last known price."
     else:
         upd["last_error"] = None
+        upd["manual"] = 0          # the site can be read again, so go back to automatic prices
         db.add_price(item_id, p.price, p.list_price)
     if not item["name_locked"] and p.name:
         upd["name"] = scraper.display_name(p)
@@ -131,6 +137,32 @@ def refresh_item(item_id: int, adopt: bool = False) -> dict | None:
     upd["last_checked"] = db.now()
     db.update_item(item_id, upd)
     return db.get_item(item_id)
+
+
+MAX_UPLOAD = 10 * 1024 * 1024
+UPLOAD_TYPES = {"image/jpeg": "jpg", "image/png": "png", "image/webp": "webp", "image/gif": "gif"}
+
+
+def save_uploaded_image(item_id: int, data: bytes, content_type: str) -> str:
+    """A photo someone picked from their phone or computer."""
+    ext = UPLOAD_TYPES.get((content_type or "").split(";")[0].strip().lower())
+    if not ext:
+        raise ValueError("Pick a photo (JPEG, PNG, WebP or GIF).")
+    if not data or len(data) > MAX_UPLOAD:
+        raise ValueError("That photo is too big (10 MB max).")
+    magic = {b"\xff\xd8\xff": "jpg", b"\x89PNG": "png", b"RIFF": "webp", b"GIF8": "gif"}
+    if not any(data.startswith(m) for m in magic):
+        raise ValueError("That file doesn't look like a photo.")
+    os.makedirs(IMG_DIR, exist_ok=True)
+    for old in os.listdir(IMG_DIR):
+        if old.startswith(f"{item_id}."):
+            os.remove(os.path.join(IMG_DIR, old))
+    fname = f"{item_id}.{ext}"
+    with open(os.path.join(IMG_DIR, fname), "wb") as f:
+        f.write(data)
+    url = f"/images/{fname}?v={int(time.time())}"
+    db.update_item(item_id, {"image": url})
+    return url
 
 
 def set_variant(item_id: int, key: str) -> dict | None:

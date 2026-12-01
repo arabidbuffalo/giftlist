@@ -122,7 +122,7 @@ def test_api_end_to_end(monkeypatch):
         bb = c.post("/api/items", json={"url": "https://www.bestbuy.com/site/sony-xm5/6505727.p"}).json()
         assert bb["store"] == "bestbuy.com" and bb["percent_off"] == 25
         bad = c.post("/api/items", json={"url": "https://shop.example.com/thing"}).json()
-        assert bad["last_error"]
+        assert bad["needs_details"] is True and bad["manual"] == 1 and not bad["last_error"]
         bad = c.patch(f"/api/items/{bad['id']}", json={"name": "Hand-made scarf", "price": 45}).json()
         assert bad["name"] == "Hand-made scarf" and bad["price"] == 45
         assert c.post(f"/api/items/{it['id']}/rematch").status_code in (404, 405)
@@ -135,7 +135,7 @@ def test_amazon_blocked_adds_placeholder(monkeypatch):
         raise scraper.BlockedError("Amazon showed a bot check (captcha).", url)
     monkeypatch.setattr(scraper, "fetch", fetch)
     it = service.add_item("https://www.amazon.com/Sony/dp/B09XS7JWHH?ref=abc")
-    assert it["track_url"] == "https://www.amazon.com/dp/B09XS7JWHH" and "bot check" in it["last_error"]
+    assert it["track_url"] == "https://www.amazon.com/dp/B09XS7JWHH" and it["needs_details"] and "bot check" in it["read_error"]
 
 def test_multi_version_page(monkeypatch):
     monkeypatch.setattr(scraper, "_shopify", lambda p: None)  # use the JSON-LD path
@@ -499,10 +499,56 @@ def test_blocked_site_without_key(monkeypatch):
         scraper.fetch(url)
     assert len(set(tried)) == len(scraper.FINGERPRINTS)          # tried every browser identity first
     it = service.add_item(url)
-    assert it["name"] == "Bride To Be Iced Coffee Glass" and "Etsy API key" in it["last_error"]
+    assert it["name"] == "Bride To Be Iced Coffee Glass" and it["needs_details"] and "Etsy" in it["read_error"]
 
 
 def test_name_from_url():
     assert scraper.name_from_url("https://www.walmart.com/ip/LEGO-Icons-Orchid-10311/123456789") == "LEGO Icons Orchid 10311"
     assert scraper.name_from_url("https://shop.test/products/cozy-wool-socks") == "Cozy Wool Socks"
     assert scraper.name_from_url("https://shop.test/p/12345") is None
+
+
+PNG = b"\x89PNG\r\n\x1a\n" + b"\x00" * 600
+
+
+def test_fill_in_by_hand_flow(monkeypatch):
+    from fastapi.testclient import TestClient
+    from app.main import app
+    calls = {"n": 0}
+    def blocked(url):
+        calls["n"] += 1
+        raise scraper.BlockedError("www.etsy.com blocked the request (HTTP 403).", url)
+    monkeypatch.setattr(scraper, "fetch", blocked)
+    monkeypatch.setattr(scraper, "ETSY_API_KEY", "")
+    with TestClient(app) as c, TestClient(app) as other:
+        signup(c, "handy"); signup(other, "notmine")
+        it = c.post("/api/items", json={"url": "https://www.etsy.com/listing/123456789/knitted-reindeer-sweater"}).json()
+        assert it["needs_details"] and it["name"] == "Knitted Reindeer Sweater" and it["price"] is None
+        # the box: name + price + photo
+        it = c.patch(f"/api/items/{it['id']}", json={"name": "Reindeer sweater (size M)", "price": 64}).json()
+        assert (it["name"], it["price"], it["manual"]) == ("Reindeer sweater (size M)", 64, 1)
+        assert c.post(f"/api/items/{it['id']}/image", content=b"not an image", headers={"content-type": "image/png"}).status_code == 400
+        assert c.post(f"/api/items/{it['id']}/image", content=b"x", headers={"content-type": "text/plain"}).status_code == 400
+        assert other.post(f"/api/items/{it['id']}/image", content=PNG, headers={"content-type": "image/png"}).status_code == 404
+        it = c.post(f"/api/items/{it['id']}/image", content=PNG, headers={"content-type": "image/png"}).json()
+        assert it["image"].startswith(f"/images/{it['id']}.png")
+        assert c.get(it["image"]).status_code == 200
+        # automatic checks keep failing quietly and keep the typed-in price, name and photo
+        it2 = c.post(f"/api/items/{it['id']}/refresh").json()
+        assert calls["n"] >= 2 and it2["last_error"] is None and it2["price"] == 64 and it2["name"] == "Reindeer sweater (size M)"
+        assert it2["image"] == it["image"]
+        # if the site becomes readable again, prices go back to automatic
+        monkeypatch.setattr(scraper, "fetch", fake_fetch)
+        db.update_item(it["id"], {"track_url": "https://www.bestbuy.com/site/sony-xm5/6505727.p"})
+        it3 = c.post(f"/api/items/{it['id']}/refresh").json()
+        assert it3["manual"] == 0 and it3["price"] == 299.99
+        # "Don't add" removes the placeholder
+        monkeypatch.setattr(scraper, "fetch", blocked)
+        tmp = c.post("/api/items", json={"url": "https://www.etsy.com/listing/555555555/oops"}).json()
+        assert c.delete(f"/api/items/{tmp['id']}").status_code == 200
+
+
+def test_page_without_price_asks_too(monkeypatch):
+    monkeypatch.setattr(scraper, "fetch", lambda u: (u, (FX / "review.html").read_text()))
+    it = service.add_item("https://blog.example.com/xm5-thoughts")
+    assert it["needs_details"] and it["manual"] == 1 and not it["last_error"]

@@ -100,7 +100,8 @@ def init() -> None:
     with _lock, conn() as c:
         c.executescript(SCHEMA)
         have = {r["name"] for r in c.execute("PRAGMA table_info(items)")}
-        for col, typ in (("variant_key", "TEXT"), ("variants", "TEXT"), ("user_id", "INTEGER")):
+        for col, typ in (("variant_key", "TEXT"), ("variants", "TEXT"), ("user_id", "INTEGER"),
+                         ("manual", "INTEGER DEFAULT 0")):   # manual = price typed in because the site couldn't be read
             if col not in have:  # database created by an older version
                 c.execute(f"ALTER TABLE items ADD COLUMN {col} {typ}")
         c.execute("CREATE INDEX IF NOT EXISTS idx_items_user ON items(user_id)")
