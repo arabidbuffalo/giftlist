@@ -162,14 +162,21 @@ def update_profile(user: dict, display_name: str | None = None, email: str | Non
 
 # ---------------------------------------------------------------- email password reset
 
-def request_reset(who: str) -> None:
-    """Email reset links for the account(s) matching a username or email. Says nothing about whether any matched."""
+def _find(who: str) -> list[dict]:
     who = (who or "").strip()
-    if not who or not mailer.enabled():
-        return
-    users = db.users_by_email(who) if "@" in who else [u for u in [db.user_by_name(clean_username(who))] if u]
+    if not who:
+        return []
+    return db.users_by_email(who) if "@" in who else [u for u in [db.user_by_name(clean_username(who))] if u]
+
+
+def request_reset(who: str) -> None:
+    """Forgot password: ask the admin for a temporary password, and email a reset link too if email is set up.
+    Says nothing about whether the account exists."""
+    users = _find(who)
+    for u in users:
+        db.add_reset_request(u["id"])
     users = [u for u in users if u.get("email")]
-    if not users:
+    if not users or not mailer.enabled():
         return
     expires = (datetime.now(timezone.utc) + timedelta(minutes=RESET_MINUTES)).isoformat(timespec="seconds")
     lines = []
@@ -189,6 +196,37 @@ def request_reset(who: str) -> None:
         raise AccountError("The site couldn't send email right now. Ask the site owner to check the email settings.")
 
 
+# ---------------------------------------------------------------- admin-granted temporary passwords
+
+_TEMP_WORDS = ["apple", "maple", "river", "candle", "sparrow", "cedar", "comet", "harbor", "meadow", "pepper",
+               "rocket", "willow", "acorn", "lantern", "otter", "pine", "ribbon", "cocoa", "tulip", "velvet",
+               "biscuit", "cobalt", "ember", "frost", "garnet", "hazel", "juniper", "kettle", "lemon", "marble"]
+
+
+def temp_password() -> str:
+    """Easy to read out or text: two words and a number, e.g. maple-otter-47."""
+    return f"{secrets.choice(_TEMP_WORDS)}-{secrets.choice(_TEMP_WORDS)}-{secrets.randbelow(90) + 10}"
+
+
+def grant_reset(admin: dict, user_id: int) -> tuple[dict, str]:
+    if not admin.get("is_admin"):
+        raise AccountError("Only the site admin can do that.")
+    user = db.get_user(user_id)
+    if not user:
+        raise AccountError("That account no longer exists.")
+    pw = temp_password()
+    db.update_user(user_id, {"password_hash": hash_password(pw), "must_change_password": 1})
+    db.delete_user_sessions(user_id)
+    db.close_reset_requests(user_id, "granted")
+    return user, pw
+
+
+def dismiss_reset(admin: dict, user_id: int) -> None:
+    if not admin.get("is_admin"):
+        raise AccountError("Only the site admin can do that.")
+    db.close_reset_requests(user_id, "dismissed")
+
+
 def reset_link_valid(token: str) -> bool:
     return bool(token) and db.peek_reset_token(_hash_token(token))
 
@@ -199,8 +237,9 @@ def finish_reset(token: str, new_password: str) -> dict:
     user = db.take_reset_token(_hash_token(token or ""))
     if not user:
         raise AccountError("This reset link has expired or was already used. Ask for a new one.")
-    db.update_user(user["id"], {"password_hash": hash_password(new_password)})
+    db.update_user(user["id"], {"password_hash": hash_password(new_password), "must_change_password": 0})
     db.delete_user_sessions(user["id"])  # sign out everywhere
+    db.close_reset_requests(user["id"], "dismissed")
     return db.get_user(user["id"])
 
 
@@ -218,8 +257,9 @@ def change_password(user: dict, current: str, new: str, keep_token: str | None =
         raise AccountError("Your current password isn't right.")
     if len(new or "") < MIN_PASSWORD:
         raise AccountError(f"Use a password of at least {MIN_PASSWORD} characters.")
-    db.update_user(user["id"], {"password_hash": hash_password(new)})
+    db.update_user(user["id"], {"password_hash": hash_password(new), "must_change_password": 0})
     db.delete_user_sessions(user["id"], keep=_hash_token(keep_token) if keep_token else None)  # sign out other devices
+    db.close_reset_requests(user["id"], "dismissed")
 
 
 # ---------------------------------------------------------------- sessions
@@ -264,4 +304,5 @@ def public(user: dict | None) -> dict | None:
     if not user:
         return None
     return {"username": user["username"], "display_name": user["display_name"], "is_admin": bool(user["is_admin"]),
-            "email": user.get("email"), "birthday": user.get("birthday")}
+            "email": user.get("email"), "birthday": user.get("birthday"),
+            "must_change_password": bool(user.get("must_change_password"))}

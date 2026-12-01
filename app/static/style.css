@@ -223,3 +223,16 @@ details.pw label { margin-bottom: 10px; }
   .bar-actions { flex-wrap: wrap; justify-content: flex-end; }
 }
 .panel.notice { border: 2px solid var(--accent); }
+
+/* ---- Admin: reset requests ---- */
+.admin-notice { max-width: 1100px; margin: 12px auto 0; padding: 14px 16px; background: #fff6d6; border: 2px solid #f0c64a;
+  border-radius: var(--radius); }
+.admin-notice h2 { margin: 0 0 8px; font-size: 1rem; }
+.admin-notice ul { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 10px; }
+.admin-notice li { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; }
+.admin-notice .row-btns > * { flex: 0 0 auto; }
+.temp-pw { display: flex; flex-direction: column; gap: 6px; width: 100%; }
+.temp-pw code { font: 700 1.4rem/1.2 ui-monospace, SFMono-Regular, Menlo, monospace; padding: 8px 12px; background: var(--card);
+  border: 2px dashed var(--accent); border-radius: 10px; user-select: all; align-self: flex-start; }
+@media (prefers-color-scheme: dark) { .admin-notice { background: #3a3015; border-color: #7a6020; } }
+@media (max-width: 699px) { .admin-notice { margin: 10px 10px 0; } }

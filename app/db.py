@@ -64,6 +64,13 @@ CREATE TABLE IF NOT EXISTS invites (
     used_by INTEGER REFERENCES users(id) ON DELETE SET NULL,
     used_at TEXT
 );
+CREATE TABLE IF NOT EXISTS reset_requests (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    requested_at TEXT NOT NULL,
+    status TEXT NOT NULL DEFAULT 'pending',   -- pending / granted / dismissed
+    handled_at TEXT
+);
 CREATE TABLE IF NOT EXISTS reset_tokens (
     token_hash TEXT PRIMARY KEY,
     user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
@@ -100,6 +107,8 @@ def init() -> None:
         have = {r["name"] for r in c.execute("PRAGMA table_info(users)")}
         if "invited_by" not in have:
             c.execute("ALTER TABLE users ADD COLUMN invited_by INTEGER")
+        if "must_change_password" not in have:   # set when an admin hands out a temporary password
+            c.execute("ALTER TABLE users ADD COLUMN must_change_password INTEGER DEFAULT 0")
         for col in ("email", "birthday"):   # birthday is YYYY-MM-DD
             if col not in have:
                 c.execute(f"ALTER TABLE users ADD COLUMN {col} TEXT")
@@ -223,6 +232,35 @@ def delete_invite(code: str, user_id: int) -> bool:
     with _lock, conn() as c:
         return c.execute("DELETE FROM invites WHERE code=? AND created_by=? AND used_by IS NULL",
                          (code, user_id)).rowcount > 0
+
+
+def add_reset_request(user_id: int) -> bool:
+    """Queue a request for the admin. One pending request per person; returns False if one is already waiting."""
+    with _lock, conn() as c:
+        if c.execute("SELECT 1 FROM reset_requests WHERE user_id=? AND status='pending'", (user_id,)).fetchone():
+            return False
+        c.execute("INSERT INTO reset_requests (user_id, requested_at) VALUES (?,?)", (user_id, now()))
+        return True
+
+
+def pending_reset_requests() -> list[dict]:
+    with _lock, conn() as c:
+        rows = c.execute("""SELECT r.id, r.requested_at, u.username, u.display_name, u.id AS user_id
+                            FROM reset_requests r JOIN users u ON u.id=r.user_id
+                            WHERE r.status='pending' ORDER BY r.requested_at""").fetchall()
+    return [dict(r) for r in rows]
+
+
+def get_reset_request(req_id: int) -> dict | None:
+    with _lock, conn() as c:
+        r = c.execute("SELECT * FROM reset_requests WHERE id=?", (req_id,)).fetchone()
+    return dict(r) if r else None
+
+
+def close_reset_requests(user_id: int, status: str) -> None:
+    with _lock, conn() as c:
+        c.execute("UPDATE reset_requests SET status=?, handled_at=? WHERE user_id=? AND status='pending'",
+                  (status, now(), user_id))
 
 
 def add_reset_token(token_hash: str, user_id: int, expires_at: str) -> None:

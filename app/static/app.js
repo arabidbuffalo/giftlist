@@ -258,6 +258,7 @@ function setHeader(onList) {
 }
 
 async function showLanding() {
+  loadResetRequests();
   state.owner = null; state.admin = false;
   document.body.classList.remove("admin");
   showOnly("landing");
@@ -276,6 +277,7 @@ async function showLanding() {
 }
 
 async function showList(username) {
+  loadResetRequests();
   showOnly("listView"); setStatus("");
   let data;
   try { data = await api(`/api/lists/${encodeURIComponent(username)}`); }
@@ -320,7 +322,9 @@ async function authSubmit(form, path, body) {
   err.hidden = true; btn.disabled = true;
   try {
     const r = await api(path, { method: "POST", body });
-    state.me = r.user; form.reset();
+    state.me = r.user;
+    if (r.user.must_change_password) { const tmp = form.password.value; form.reset(); return askNewPassword(tmp); }
+    form.reset();
     if (state.signup.existing_items) state.signup = (await api("/api/me")).signup;   // the old list is claimed now
     go(`/u/${r.user.username}`);
   } catch (e) { err.hidden = false; err.textContent = e.message; }
@@ -335,6 +339,59 @@ $("#signupForm").addEventListener("submit", e => {
   authSubmit(f, "/api/signup", { username: f.username.value, display_name: f.display_name.value,
                                  password: f.password.value, invite: f.invite.value,
                                  email: f.email.value, birthday: f.birthday.value });
+});
+
+// temporary password from the admin -> must pick a new one before doing anything else
+function askNewPassword(current = "") {
+  const d = $("#mustChangeDlg"), f = $("#mustChangeForm");
+  f.reset(); f.current.value = current; $(".status", f).hidden = true;
+  d.showModal(); (current ? f.new : f.current).focus();
+}
+$("#mustChangeDlg").addEventListener("cancel", e => e.preventDefault());   // can't be closed with Esc
+$("#mustChangeForm").addEventListener("submit", async e => {
+  e.preventDefault(); const f = e.target, err = $(".status", f);
+  try {
+    await api("/api/account/password", { method: "POST", body: { current: f.current.value, new: f.new.value } });
+    state.me.must_change_password = false; $("#mustChangeDlg").close(); go(`/u/${state.me.username}`);
+  } catch (x) { err.hidden = false; err.textContent = x.message; }
+});
+
+// admin: password reset requests
+async function loadResetRequests() {
+  const box = $("#adminNotice");
+  if (!state.me?.is_admin || state.me.must_change_password) { box.hidden = true; return; }
+  if (box.querySelector(".temp-pw")) { box.hidden = false; return; }   // keep a just-made password on screen until "Done"
+  let reqs = [];
+  try { reqs = await api("/api/admin/reset-requests"); } catch { }
+  box.hidden = !reqs.length;
+  if (!reqs.length) { $("#resetRequests").innerHTML = ""; return; }
+  $("#resetRequests").innerHTML = reqs.map(r => `<li data-req="${r.id}">
+      <span><b>${esc(r.display_name)}</b> <span class="muted small">(${esc(r.username)}) asked ${ago(r.requested_at)}</span></span>
+      <span class="row-btns"><button type="button" data-grant="${r.id}">Make temporary password</button>
+      <button type="button" class="ghost" data-dismiss="${r.id}">Dismiss</button></span></li>`).join("");
+}
+$("#resetRequests").addEventListener("click", async e => {
+  const li = e.target.closest("li");
+  if (e.target.dataset.grant) {
+    if (!confirm("Make a temporary password? Their current password will stop working.")) return;
+    const r = await api(`/api/admin/reset-requests/${e.target.dataset.grant}/grant`, { method: "POST" });
+    li.innerHTML = `<div class="temp-pw"><span>Temporary password for <b>${esc(r.display_name)}</b> (username <b>${esc(r.username)}</b>):</span>
+      <code>${esc(r.temp_password)}</code>
+      <span class="muted small">Send it to them. They'll pick a new password when they sign in. This is the only time it's shown.</span>
+      <span class="row-btns">${navigator.share ? `<button type="button" data-share>Share</button>` : ""}
+      <button type="button" class="ghost" data-copy>Copy</button><button type="button" class="ghost" data-done>Done</button></span></div>`;
+    li.dataset.msg = `Your wishlist password was reset. Sign in at ${location.origin} as ${r.username} with the temporary password ${r.temp_password}, then choose a new one.`;
+    li.dataset.pw = r.temp_password;
+  } else if (e.target.dataset.dismiss) {
+    await api(`/api/admin/reset-requests/${e.target.dataset.dismiss}/dismiss`, { method: "POST" });
+    li.remove(); loadResetRequests();
+  } else if ("share" in e.target.dataset) {
+    try { await navigator.share({ text: li.dataset.msg }); } catch {}
+  } else if ("copy" in e.target.dataset) {
+    try { await navigator.clipboard.writeText(li.dataset.msg); e.target.textContent = "Copied"; } catch { e.target.textContent = "Press and hold to copy"; }
+  } else if ("done" in e.target.dataset) {
+    li.remove(); loadResetRequests();
+  }
 });
 
 // invites
@@ -411,7 +468,7 @@ $("#accountForm").addEventListener("submit", async e => {
   } catch (err) { st.className = "status error"; st.textContent = err.message; st.hidden = false; }
 });
 $("#signOutBtn").addEventListener("click", async () => {
-  await api("/api/logout", { method: "POST" }); state.me = null; $("#accountDlg").close(); go("/");
+  await api("/api/logout", { method: "POST" }); state.me = null; showAuthForm("signin"); $("#adminNotice").hidden = true; $("#resetRequests").innerHTML = ""; $("#accountDlg").close(); go("/");
 });
 
 $("#refreshAll").addEventListener("click", async () => {
@@ -456,9 +513,10 @@ async function init() {
   state.me = me.user; state.site = me.title; state.theme = me.theme;
   $("#signupTab").hidden = !me.signup.open;
   state.signup = me.signup;
+  if (me.user?.must_change_password) { await route(); return askNewPassword(); }
   $("#inviteField").hidden = !me.signup.invite_required; $("#inviteField").required = me.signup.invite_required;
   $("#inviteBtn2").hidden = !me.signup.open;
-  state.emailReset = me.email_reset; $("#forgotLink").hidden = !me.email_reset;
+  state.emailReset = me.email_reset;
   await route();
 }
 init();

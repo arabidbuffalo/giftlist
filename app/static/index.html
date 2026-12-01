@@ -40,6 +40,11 @@
   </div>
 </header>
 
+<section id="adminNotice" class="admin-notice" hidden>
+  <h2>Password reset requests</h2>
+  <ul id="resetRequests"></ul>
+</section>
+
 <main id="landing" hidden>
   <section class="panel notice" id="claimNotice" hidden>
     <h2>Welcome back</h2>
@@ -57,12 +62,12 @@
       <input name="password" type="password" placeholder="Password" autocomplete="current-password" required>
       <button>Sign in</button>
       <p class="status error" hidden></p>
-      <a href="#" class="small link" id="forgotLink" hidden>Forgot password?</a>
+      <a href="#" class="small link" id="forgotLink">Forgot password?</a>
     </form>
     <form id="forgotForm" class="stack" hidden>
-      <p class="small muted">Enter your username or email. We'll email you a link to choose a new password.</p>
+      <p class="small muted">Enter your username. The site admin will get your request and can give you a temporary password.</p>
       <input name="who" placeholder="Username or email" autocomplete="username" autocapitalize="none" required>
-      <button>Email me a reset link</button>
+      <button>Request a reset</button>
       <p class="status" hidden></p>
       <a href="#" class="small link" id="backToSignin">Back to sign in</a>
     </form>
@@ -143,6 +148,17 @@
       <button type="button" class="ghost" data-close>Cancel</button>
       <button value="save" id="saveBtn">Save</button>
     </div>
+  </form>
+</dialog>
+
+<dialog id="mustChangeDlg">
+  <form id="mustChangeForm" class="dlg-body">
+    <h2>Choose a new password</h2>
+    <p class="muted small">You signed in with a temporary password. Pick your own to keep going.</p>
+    <label class="field">Temporary password <input name="current" type="password" autocomplete="current-password" required></label>
+    <label class="field">New password <input name="new" type="password" autocomplete="new-password" minlength="6" required></label>
+    <p class="status error" hidden></p>
+    <button>Save password</button>
   </form>
 </dialog>
 

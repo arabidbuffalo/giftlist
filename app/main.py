@@ -56,10 +56,12 @@ def current_user(request: Request) -> dict | None:
     return accounts.user_for_token(request.cookies.get(accounts.COOKIE))
 
 
-def require_user(request: Request) -> dict:
+def require_user(request: Request, allow_temp: bool = False) -> dict:
     user = current_user(request)
     if not user:
         raise HTTPException(401, "Sign in first")
+    if user.get("must_change_password") and not allow_temp:
+        raise HTTPException(403, "Choose a new password first.")
     return user
 
 
@@ -143,7 +145,7 @@ def logout(request: Request, response: Response):
 
 @app.post("/api/account/password")
 def change_password(body: PasswordChange, request: Request):
-    user = require_user(request)
+    user = require_user(request, allow_temp=True)
     try:
         accounts.change_password(user, body.current, body.new, keep_token=request.cookies.get(accounts.COOKIE))
     except accounts.AccountError as e:
@@ -203,7 +205,43 @@ def forgot_password(body: Forgot, request: Request):
         accounts.request_reset(body.who)
     except accounts.AccountError as e:
         raise HTTPException(503, str(e))
-    return {"ok": True, "message": "If that account has an email address, a reset link is on its way. Check your inbox."}
+    msg = "Your request was sent to the site admin, who can give you a temporary password."
+    if mailer.enabled():
+        msg += " If your account has an email address, a reset link is also on its way."
+    return {"ok": True, "message": msg}
+
+
+def require_admin(request: Request) -> dict:
+    user = require_user(request)
+    if not user["is_admin"]:
+        raise HTTPException(403, "Only the site admin can do that.")
+    return user
+
+
+@app.get("/api/admin/reset-requests")
+def reset_requests(request: Request):
+    require_admin(request)
+    return db.pending_reset_requests()
+
+
+@app.post("/api/admin/reset-requests/{req_id}/grant")
+def grant_reset(req_id: int, request: Request):
+    admin = require_admin(request)
+    req = db.get_reset_request(req_id)
+    if not req:
+        raise HTTPException(404, "That request is gone.")
+    user, pw = accounts.grant_reset(admin, req["user_id"])
+    return {"username": user["username"], "display_name": user["display_name"], "temp_password": pw}
+
+
+@app.post("/api/admin/reset-requests/{req_id}/dismiss")
+def dismiss_reset(req_id: int, request: Request):
+    admin = require_admin(request)
+    req = db.get_reset_request(req_id)
+    if not req:
+        raise HTTPException(404, "That request is gone.")
+    accounts.dismiss_reset(admin, req["user_id"])
+    return {"ok": True}
 
 
 @app.get("/api/password/reset/{token}")

@@ -291,7 +291,7 @@ def test_email_reset_flow(monkeypatch):
         assert c.get("/api/me").json()["email_reset"] is True
         # unknown account: same answer, no email
         msg = c.post("/api/password/forgot", json={"who": "nobody-here"}).json()["message"]
-        assert sent == [] and "If that account" in msg
+        assert sent == [] and "reset link" in msg
         # by email (case-insensitive) and by username
         c.post("/api/password/forgot", json={"who": "reset.me@example.com"})
         c.post("/api/password/forgot", json={"who": "resetme"})
@@ -409,3 +409,48 @@ def test_first_account_needs_no_invite(tmp_path, monkeypatch):
     owner = accounts.create_account("owner", "Owner", "secret1")
     assert accounts.signup_state() == {"open": True, "invite_required": True}
     assert [i["name"] for i in db.all_items(owner["id"])] == ["old"]
+
+
+def test_admin_reset_requests(tmp_path, monkeypatch):
+    from fastapi.testclient import TestClient
+    from app import accounts, mailer
+    from app.main import app
+    monkeypatch.setattr(db, "DB_PATH", str(tmp_path / "r.db"))
+    monkeypatch.setattr(mailer, "PUBLIC_URL", "")          # no email: requests go to the admin only
+    with TestClient(app) as admin, TestClient(app) as kid, TestClient(app) as guest:
+        signup(admin, "boss")                                 # first account = admin
+        signup(kid, "kiddo")
+        kid.post("/api/items", json={"url": "https://shop.example.com/x"})
+        kid.post("/api/logout")
+        # forgetful kid asks; unknown names give the same answer; repeat asks don't pile up
+        m1 = guest.post("/api/password/forgot", json={"who": "kiddo"}).json()["message"]
+        m2 = guest.post("/api/password/forgot", json={"who": "nobody"}).json()["message"]
+        guest.post("/api/password/forgot", json={"who": "KIDDO"})
+        assert m1 == m2 and "admin" in m1
+        reqs = admin.get("/api/admin/reset-requests").json()
+        assert [r["username"] for r in reqs] == ["kiddo"]
+        # only the admin sees / handles requests
+        assert kid.get("/api/admin/reset-requests").status_code == 401
+        assert guest.post(f"/api/admin/reset-requests/{reqs[0]['id']}/grant").status_code == 401
+        signup(guest, "other")
+        assert guest.get("/api/admin/reset-requests").status_code == 403
+        assert guest.post(f"/api/admin/reset-requests/{reqs[0]['id']}/grant").status_code == 403
+        # grant -> temp password
+        g = admin.post(f"/api/admin/reset-requests/{reqs[0]['id']}/grant").json()
+        tmp = g["temp_password"]
+        assert g["username"] == "kiddo" and tmp.count("-") == 2
+        assert admin.get("/api/admin/reset-requests").json() == []
+        assert kid.post("/api/login", json={"username": "kiddo", "password": "secret1"}).status_code == 401  # old one gone
+        me = kid.post("/api/login", json={"username": "kiddo", "password": tmp}).json()["user"]
+        assert me["must_change_password"] is True
+        # can't do anything until a new password is picked
+        assert kid.post("/api/items", json={"url": "https://shop.example.com/y"}).status_code == 403
+        assert kid.post("/api/account/password", json={"current": tmp, "new": "mynewpw1"}).status_code == 200
+        assert kid.get("/api/me").json()["user"]["must_change_password"] is False
+        assert len(kid.get("/api/lists/kiddo").json()["items"]) == 1           # list untouched
+        # dismiss
+        guest.post("/api/password/forgot", json={"who": "kiddo"})
+        rid = admin.get("/api/admin/reset-requests").json()[0]["id"]
+        assert admin.post(f"/api/admin/reset-requests/{rid}/dismiss").status_code == 200
+        assert admin.get("/api/admin/reset-requests").json() == []
+        assert accounts.authenticate("kiddo", "mynewpw1")                      # dismissing changes nothing

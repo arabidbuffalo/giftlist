@@ -106,9 +106,11 @@ The small line next to each store name is the item's recent price trend.
 - **Account** (top right) changes your password or signs you out. Changing it signs out your other devices.
 - **Birthday** (asked at sign-up, editable under Account) gives that person's list the birthday look
   for the whole month. Other people only ever see the month.
-- **Forgot a password?** If email is set up (below), "Forgot password?" on the sign-in page emails a
-  link that works once for 60 minutes. Only accounts with an email address can use it. Otherwise,
-  from the server's shell:
+- **Forgot a password?** "Forgot password?" on the sign-in page sends a request to the admin (the
+  first account). When the admin signs in, a yellow box lists the requests with a **Make temporary
+  password** button; share the password it shows, and the person picks a new one on their next sign-in.
+  If email is also set up (below), they get a reset link by email too. The admin's own password, or
+  anyone's, can also be reset from the server's shell:
   ```bash
   docker exec -it giftlist python -m app.manage list
   docker exec -it giftlist python -m app.manage reset-password <username>
