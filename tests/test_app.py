@@ -454,3 +454,55 @@ def test_admin_reset_requests(tmp_path, monkeypatch):
         assert admin.post(f"/api/admin/reset-requests/{rid}/dismiss").status_code == 200
         assert admin.get("/api/admin/reset-requests").json() == []
         assert accounts.authenticate("kiddo", "mynewpw1")                      # dismissing changes nothing
+
+
+def test_etsy_api(monkeypatch):
+    import curl_cffi.requests as creq
+    seen = {}
+    class R:
+        def __init__(self, code, data=None): self.status_code, self._d = code, data
+        def json(self): return self._d
+    def get(url, params=None, headers=None, **k):
+        seen.update(url=url, params=params, headers=headers)
+        if url.endswith("/999"): return R(404)
+        return R(200, {"title": "Hand-thrown Mug &amp; Saucer", "price": {"amount": 4250, "divisor": 100, "currency_code": "USD"},
+                       "state": "active", "quantity": 3,
+                       "images": [{"url_fullxfull": "https://i.etsystatic.com/mug_full.jpg", "url_570xN": "https://i.etsystatic.com/mug.jpg"}]})
+    monkeypatch.setattr(creq, "get", get)
+    monkeypatch.setattr(scraper, "ETSY_API_KEY", "key:secret")
+    monkeypatch.setattr(scraper, "fetch", lambda u: (_ for _ in ()).throw(AssertionError("should not scrape Etsy pages")))
+    p = scraper.scrape("https://www.etsy.com/listing/1442569696/hand-thrown-mug?ref=shop_home&variation0=1")
+    assert seen["url"].endswith("/listings/1442569696") and seen["headers"]["x-api-key"] == "key:secret"
+    assert (p.name, p.price, p.currency, p.in_stock, p.image) == ("Hand-thrown Mug & Saucer", 42.5, "USD", True,
+                                                                   "https://i.etsystatic.com/mug_full.jpg")
+    assert p.url == "https://www.etsy.com/listing/1442569696" and p.store == "etsy.com"
+    with pytest.raises(scraper.FetchError, match="doesn't exist"):
+        scraper.scrape("https://www.etsy.com/listing/999/gone")
+
+
+def test_blocked_site_without_key(monkeypatch):
+    import curl_cffi.requests as creq
+    tried = []
+    class S:
+        def __init__(self, impersonate): self.fp = impersonate; self.cookies = type("C", (), {"set": lambda *a, **k: None})()
+        def __enter__(self): return self
+        def __exit__(self, *a): pass
+        def get(self, url, **k):
+            tried.append(self.fp)
+            return type("R", (), {"status_code": 403, "text": "blocked", "url": url})()
+    monkeypatch.setattr(creq, "Session", S)
+    monkeypatch.setattr(scraper, "ETSY_API_KEY", "")
+    import time
+    monkeypatch.setattr(time, "sleep", lambda s: None)
+    url = "https://www.etsy.com/listing/1442569696/bride-to-be-iced-coffee-glass"
+    with pytest.raises(scraper.BlockedError, match="Etsy API key"):
+        scraper.fetch(url)
+    assert len(set(tried)) == len(scraper.FINGERPRINTS)          # tried every browser identity first
+    it = service.add_item(url)
+    assert it["name"] == "Bride To Be Iced Coffee Glass" and "Etsy API key" in it["last_error"]
+
+
+def test_name_from_url():
+    assert scraper.name_from_url("https://www.walmart.com/ip/LEGO-Icons-Orchid-10311/123456789") == "LEGO Icons Orchid 10311"
+    assert scraper.name_from_url("https://shop.test/products/cozy-wool-socks") == "Cozy Wool Socks"
+    assert scraper.name_from_url("https://shop.test/p/12345") is None

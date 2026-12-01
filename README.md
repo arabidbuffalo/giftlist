@@ -63,6 +63,7 @@ If port 8080 is already in use, change the left side of the port line, e.g. `"80
 | `REQUIRE_INVITE` | true | New accounts need an invite code made by someone who already has an account (the very first account doesn't). `false` = anyone who can open the site can sign up. |
 | `SITE_TITLE` | Wishlists | Heading on the sign-in page |
 | `PUBLIC_URL` | *(empty)* | Address people use to open the site, e.g. `http://192.168.4.10:9090`. Needed for email resets (it's used to build the links). |
+| `ETSY_API_KEY` | *(empty)* | Etsy blocks automated page visits; with a free key from etsy.com/developers (format `keystring:shared_secret`) Etsy links use Etsy's official API instead. |
 | `SMTP_HOST` / `SMTP_PORT` | *(empty)* / 587 | Mail server for password-reset emails. Leave empty to turn email resets off. |
 | `SMTP_USER` / `SMTP_PASSWORD` | *(empty)* | Login for the mail server |
 | `SMTP_FROM` | `SMTP_USER` | Address the emails come from |
@@ -88,6 +89,18 @@ The small line next to each store name is the item's recent price trend.
 - **Mark purchased**: moves the item to a "Purchased" section that only you can see.
 - Links that can't be read (blocked sites, non-store pages) are still added. Just fill in the name
   and price yourself.
+
+## Etsy
+
+Etsy's website turns away automated visits (HTTP 403), so Etsy links need Etsy's official API:
+
+1. Sign in at https://www.etsy.com/developers/register and create an app (any name, e.g. "Family wishlist";
+   describe it as personal use for reading public listings).
+2. Under **Your Apps**, copy the **Keystring** and **Shared secret**.
+3. Add to the stack: `ETSY_API_KEY: "keystring:sharedsecret"` (the two values joined by a colon) and redeploy.
+
+New Etsy apps can show "Pending approval" for a while; until it's approved, Etsy items are added with a
+name from the link and you can type the price yourself.
 
 ## Known limits
 

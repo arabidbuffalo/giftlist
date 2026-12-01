@@ -18,6 +18,7 @@ services:
       # SMTP_HOST: "smtp.gmail.com"
       # SMTP_USER: "you@gmail.com"
       # SMTP_PASSWORD: "your app password"
+      # ETSY_API_KEY: "keystring:sharedsecret"   # needed for Etsy links, see README
       REFRESH_HOURS: "12"
       SALE_DROP_PERCENT: "5"
       TZ: "America/Chicago"

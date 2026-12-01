@@ -137,7 +137,7 @@ FINGERPRINTS = ["chrome", "safari", "chrome_android", "safari_ios", "edge"]
 
 def _looks_blocked(final: str, status: int, text: str) -> bool:
     if not is_amazon_url(final):
-        return False
+        return status in (403, 429)   # most bot walls (Etsy, Walmart, ...) answer "forbidden"
     head = text[:30000].lower()
     if "productTitle" in text:
         return False
@@ -156,7 +156,7 @@ def fetch(url: str) -> tuple[str, str]:
 
     from curl_cffi import requests as creq
 
-    tries = FINGERPRINTS if is_amazon_url(url) else FINGERPRINTS[:1]
+    tries = FINGERPRINTS   # only moves on to the next browser identity when the site blocks the last one
     status, text, final = 0, "", url
     last_err = None
     for fp in tries:
@@ -178,16 +178,85 @@ def fetch(url: str) -> tuple[str, str]:
             continue
         if not _looks_blocked(final, status, text):
             break
-        log.info("Amazon blocked fingerprint %s", fp)
+        log.info("%s blocked fingerprint %s", store_name(url), fp)
         time.sleep(random.uniform(0.5, 1.5))
     else:
         if status == 0 and last_err:
             raise FetchError(f"Could not reach {store_name(url)}: {last_err}")
         if _looks_blocked(final, status, text):
-            raise BlockedError("Amazon showed a bot check (captcha).", final)
+            if is_amazon_url(final):
+                raise BlockedError("Amazon showed a bot check (captcha).", final)
+            if is_etsy_url(url):
+                raise BlockedError("Etsy blocked the request. Add an Etsy API key (see README) so the app can use "
+                                   "Etsy's official API, or enter the name and price by hand.", final)
+            raise BlockedError(f"{store_name(url)} blocked the request (HTTP {status}).", final)
     if status >= 400:
         raise FetchError(f"{store_name(url)} returned HTTP {status}")
     return final, text
+
+
+# ---------------------------------------------------------------- Etsy (official API; the website blocks bots)
+
+ETSY_API_KEY = os.environ.get("ETSY_API_KEY", "")   # "keystring:shared_secret" from etsy.com/developers
+
+
+def is_etsy_url(url: str) -> bool:
+    host = urlparse(url).netloc.lower()
+    return host == "etsy.com" or host.endswith(".etsy.com") or host == "etsy.me"
+
+
+def etsy_listing_id(url: str) -> str | None:
+    m = re.search(r"/listing/(\d+)", url)
+    return m.group(1) if m else None
+
+
+def etsy_api(url: str) -> Product:
+    from html import unescape
+
+    from curl_cffi import requests as creq
+
+    lid = etsy_listing_id(url)
+    if not lid:
+        raise FetchError("That doesn't look like an Etsy listing link (it should contain /listing/ and a number).")
+    try:
+        r = creq.get(f"https://openapi.etsy.com/v3/application/listings/{lid}", params={"includes": "Images"},
+                     headers={"x-api-key": ETSY_API_KEY, "Accept": "application/json"}, timeout=TIMEOUT)
+    except Exception as e:
+        raise FetchError(f"Could not reach Etsy: {e}") from e
+    if r.status_code in (401, 403):
+        raise FetchError("Etsy didn't accept the API key. Check ETSY_API_KEY (keystring:shared secret) and that "
+                         "the app is approved on etsy.com/developers.")
+    if r.status_code == 404:
+        raise FetchError("Etsy says this listing doesn't exist anymore.")
+    if r.status_code != 200:
+        raise FetchError(f"Etsy's API returned HTTP {r.status_code}")
+    d = r.json()
+    p = Product(url=f"https://www.etsy.com/listing/{lid}", store="etsy.com")
+    p.name = unescape(d.get("title") or "").strip() or None
+    price = d.get("price") or {}
+    if price.get("amount") is not None and price.get("divisor"):
+        p.price = round(price["amount"] / price["divisor"], 2) or None
+        p.currency = price.get("currency_code") or "USD"
+    imgs = d.get("images") or []
+    if imgs:
+        p.image = imgs[0].get("url_fullxfull") or imgs[0].get("url_570xN")
+    state = d.get("state")
+    if state:
+        p.in_stock = state == "active" and (d.get("quantity") or 1) > 0
+    p.brand = (d.get("shop") or {}).get("shop_name") if isinstance(d.get("shop"), dict) else None
+    return p
+
+
+def name_from_url(url: str) -> str | None:
+    """A readable guess at the product name from the link itself, for sites that block us."""
+    path = urlparse(url).path.rstrip("/")
+    for part in reversed(path.split("/")):
+        part = re.sub(r"\.(html?|php|aspx?)$", "", part)
+        if re.search(r"[a-z]{3,}", part, re.I) and "-" in part and part.lower() not in ("listing", "products", "product", "dp"):
+            words = [w for w in re.split(r"[-_]+", part) if w and not re.fullmatch(r"[a-z]?\d{6,}", w, re.I)]
+            if len(words) >= 2:
+                return " ".join(w.capitalize() if w.islower() else w for w in words)[:120]
+    return None
 
 
 def amazon_asin(url: str) -> str | None:
@@ -712,6 +781,8 @@ def display_name(p: Product) -> str | None:
 
 
 def scrape(url: str, variant_key: str | None = None) -> Product:
+    if is_etsy_url(url) and ETSY_API_KEY and etsy_listing_id(url):
+        return etsy_api(url)
     if is_amazon_url(url):
         url = clean_amazon_url(url)
     final, html = fetch(url)

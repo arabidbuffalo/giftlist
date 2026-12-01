@@ -74,9 +74,10 @@ def add_item(url: str, notes: str = "", user_id: int | None = None) -> dict:
         track = scraper.clean_amazon_url(getattr(e, "final_url", "") or url) if amazon else url
         item_id = db.insert_item({
             "user_id": user_id, "source_url": url, "track_url": track, "store": scraper.store_name(track),
-            "name": "Amazon item (couldn't read the page)" if amazon else scraper.store_name(url),
+            "name": scraper.name_from_url(track) or ("Amazon item (couldn't read the page)" if amazon
+                                                     else scraper.store_name(url)),
             "notes": notes, "amazon_url": track if amazon else None, "last_checked": db.now(),
-            "last_error": f"{e} Edit the name and price by hand, or tap Check price later.",
+            "last_error": str(e) if "by hand" in str(e) else f"{e} Edit the name and price by hand, or tap Check price later.",
         })
         return db.get_item(item_id)
 
