@@ -289,34 +289,48 @@ def get_list(username: str, request: Request):
         raise HTTPException(404, "There's no list with that name.")
     viewer = current_user(request)
     is_owner = bool(viewer and viewer["id"] == owner["id"])
+    can_edit = is_owner or bool(viewer and viewer["is_admin"] and not viewer.get("must_change_password"))
     items = db.all_items(owner["id"])
-    if not is_owner:
-        items = [i for i in items if not i["purchased"]]  # purchased items are the owner's business
+    if not can_edit:
+        items = [i for i in items if not i["purchased"]]  # purchased items are only for whoever manages the list
     return {"owner": {"username": owner["username"], "display_name": owner["display_name"],
                       "birthday_month": accounts.birthday_month(owner)},  # month only, for the theme
-            "is_owner": is_owner, "items": [_present(i) for i in items]}
+            "is_owner": is_owner, "can_edit": can_edit, "items": [_present(i) for i in items]}
 
 
 def own_item(item_id: int, request: Request) -> dict:
-    """The item, if it belongs to the signed-in person; otherwise 401/404."""
+    """The item, if the signed-in person may change it (their own, or anyone's for the admin); otherwise 401/404."""
     user = require_user(request)
     item = db.get_item(item_id)
-    if not item or item.get("user_id") != user["id"]:
+    if not item or (item.get("user_id") != user["id"] and not user["is_admin"]):
         raise HTTPException(404, "That item isn't on your list.")
     return item
+
+
+def list_owner_for(user: dict, username: str | None) -> dict:
+    """Whose list to add to / refresh: your own, or (admin only) someone else's."""
+    if not username or username.lower() == user["username"]:
+        return user
+    if not user["is_admin"]:
+        raise HTTPException(403, "You can only change your own list.")
+    owner = db.user_by_name(username)
+    if not owner:
+        raise HTTPException(404, "There's no list with that name.")
+    return owner
 
 
 class NewItem(BaseModel):
     url: str
     notes: str = ""
+    list: str | None = None   # admin: add to this person's list
 
 
 @app.post("/api/items")
 def add_item(body: NewItem, request: Request):
-    user = require_user(request)
+    owner = list_owner_for(require_user(request), body.list)
     if not body.url.strip():
         raise HTTPException(400, "Paste a product link")
-    return _present(service.add_item(body.url, body.notes, user_id=user["id"]))
+    return _present(service.add_item(body.url, body.notes, user_id=owner["id"]))
 
 
 class ItemPatch(BaseModel):
@@ -389,13 +403,13 @@ def remove(item_id: int, request: Request):
 
 
 @app.post("/api/refresh-all")
-def refresh_all(request: Request):
-    user = require_user(request)
+def refresh_all(request: Request, list: str | None = None):
+    owner = list_owner_for(require_user(request), list)
     if scheduler.running:
-        scheduler.add_job(service.refresh_all, args=[user["id"]], id=f"refresh-now-{user['id']}", replace_existing=True)
+        scheduler.add_job(service.refresh_all, args=[owner["id"]], id=f"refresh-now-{owner['id']}", replace_existing=True)
     else:
-        service.refresh_all(user["id"])
-    return {"ok": True, "message": "Checking your prices in the background"}
+        service.refresh_all(owner["id"])
+    return {"ok": True, "message": "Checking prices in the background"}
 
 
 @app.get("/healthz")

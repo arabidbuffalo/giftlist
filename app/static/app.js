@@ -123,7 +123,7 @@ $("#addForm").addEventListener("submit", async e => {
   const btn = $("#addBtn"); btn.disabled = true;
   setStatus(`<span class="spinner"></span>Reading the product page…`);
   try {
-    const item = await api("/api/items", { method: "POST", body: { url } });
+    const item = await api("/api/items", { method: "POST", body: { url, list: state.owner?.username } });
     upsert(item);
     $("#addUrl").value = "";
     if (item.needs_details) { setStatus(""); return openManual(item); }
@@ -290,7 +290,10 @@ async function showList(username) {
     return;
   }
   $("#notFound").hidden = true;
-  state.owner = data.owner; state.admin = data.is_owner; state.items = data.items;
+  state.owner = data.owner; state.admin = data.can_edit; state.items = data.items;
+  const asAdmin = data.can_edit && !data.is_owner;
+  $("#adminEditing").hidden = !asAdmin;
+  if (asAdmin) $("#adminEditing").textContent = `You're editing ${possessive(data.owner.display_name)} list as the admin. Changes show up on their list.`;
   document.body.classList.toggle("admin", state.admin);
   const title = `${possessive(data.owner.display_name)} Wishlist`;
   applyTheme(state.theme, title, data.owner.birthday_month); document.title = title;
@@ -545,7 +548,7 @@ $("#signOutBtn").addEventListener("click", async () => {
 });
 
 $("#refreshAll").addEventListener("click", async () => {
-  const r = await api("/api/refresh-all", { method: "POST" });
+  const r = await api(`/api/refresh-all?list=${encodeURIComponent(state.owner?.username || "")}`, { method: "POST" });
   setStatus(r.message + ". Reload in a few minutes to see updates.");
 });
 $("#saleOnly").addEventListener("change", render);

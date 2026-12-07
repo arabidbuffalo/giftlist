@@ -552,3 +552,36 @@ def test_page_without_price_asks_too(monkeypatch):
     monkeypatch.setattr(scraper, "fetch", lambda u: (u, (FX / "review.html").read_text()))
     it = service.add_item("https://blog.example.com/xm5-thoughts")
     assert it["needs_details"] and it["manual"] == 1 and not it["last_error"]
+
+
+def test_admin_can_edit_other_lists(tmp_path, monkeypatch):
+    from fastapi.testclient import TestClient
+    from app.main import app
+    monkeypatch.setattr(db, "DB_PATH", str(tmp_path / "adm.db"))
+    monkeypatch.setattr(scraper, "fetch", fake_fetch)
+    monkeypatch.setattr(service, "_save_image", lambda i, u: u)
+    with TestClient(app) as admin, TestClient(app) as mom, TestClient(app) as kid:
+        signup(admin, "boss"); signup(mom, "mom"); signup(kid, "kid")
+        item = mom.post("/api/items", json={"url": "https://www.bestbuy.com/site/sony-xm5/6505727.p"}).json()
+        mom.patch(f"/api/items/{item['id']}", json={"purchased": True})
+        other = mom.post("/api/items", json={"url": "https://electronics.sony.com/audio/headphones/wh1000xm5"}).json()
+        # admin sees Mom's list as editable, including purchased items
+        lst = admin.get("/api/lists/mom").json()
+        assert lst["can_edit"] is True and lst["is_owner"] is False and len(lst["items"]) == 2
+        # admin edits, refreshes, deletes on Mom's list
+        assert admin.patch(f"/api/items/{other['id']}", json={"priority": 2, "notes": "size M"}).json()["priority"] == 2
+        assert admin.post(f"/api/items/{other['id']}/refresh").status_code == 200
+        assert admin.post(f"/api/items/{other['id']}/image", content=PNG, headers={"content-type": "image/png"}).status_code == 200
+        # admin adds to Mom's list (not their own)
+        new = admin.post("/api/items", json={"url": "https://www.bestbuy.com/site/sony-xm5/6505727.p", "list": "mom"}).json()
+        assert new["user_id"] == other["user_id"]
+        assert admin.get("/api/lists/boss").json()["items"] == []
+        assert admin.post("/api/refresh-all?list=mom").status_code == 200
+        assert admin.delete(f"/api/items/{new['id']}").status_code == 200
+        # everyone else still can't
+        assert kid.get("/api/lists/mom").json()["can_edit"] is False
+        assert len(kid.get("/api/lists/mom").json()["items"]) == 1          # purchased stays hidden
+        assert kid.patch(f"/api/items/{other['id']}", json={"priority": 0}).status_code == 404
+        assert kid.post("/api/items", json={"url": "https://x.com/y", "list": "mom"}).status_code == 403
+        assert kid.post("/api/refresh-all?list=mom").status_code == 403
+        assert mom.get("/api/lists/mom").json()["items"][0]["notes"] in ("size M", "")

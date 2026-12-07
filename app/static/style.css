@@ -242,3 +242,7 @@ details.pw label { margin-bottom: 10px; }
 .photo-pick img { width: 72px; height: 72px; object-fit: cover; border-radius: 10px; border: 1px solid var(--line); background: #fff; }
 .hand { font-size: .75rem; }
 #manualForm input[name="price"] { font-size: 1.2rem; }
+
+.admin-editing { margin: 0 0 12px; padding: 10px 14px; border-radius: 10px; background: #fff6d6; border: 1px solid #f0c64a;
+  font-size: .9rem; }
+@media (prefers-color-scheme: dark) { .admin-editing { background: #3a3015; border-color: #7a6020; } }

@@ -113,6 +113,7 @@ name from the link and you can type the price yourself.
 ## Accounts
 
 - **Signed in** you can add and edit items on your own list only. Others' lists are read-only.
+- **The admin** (the first account) can edit every list: add, edit, delete, priorities, photos. A yellow note shows whose list you're editing.
 - **Invite** (top right, when signed in) makes a code like `K7QP-M2XR` and a link to send. Each code
   makes one account and expires after 7 days; unused ones can be cancelled from the same screen.
 - **Purchased** items are hidden from everyone but the list's owner.
