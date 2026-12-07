@@ -666,3 +666,24 @@ def test_amazon_import_api(tmp_path, monkeypatch):
         assert admin.post("/api/import/amazon", json={"items": picked[:1], "list": "kid"}).json()["added"] == 1
         assert len(kid.get("/api/lists/kid").json()["items"]) == 1
         assert kid.post("/api/import/amazon", json={"items": picked[:1], "list": "shopper"}).status_code == 403
+
+
+def test_unwrap_redirect_links(monkeypatch):
+    from app import amazon_import
+    g = ("https://www.google.com/url?q=https://www.amazon.com/hz/wishlist/ls/259CZAROJDX8W?ref_%3Dwl_share"
+         "&sa=D&source=editors&ust=1796685402103208&usg=AOvVaw07cPABp3MiWupR7Fhb1Rzq")
+    assert scraper.unwrap_redirect(g) == "https://www.amazon.com/hz/wishlist/ls/259CZAROJDX8W?ref_=wl_share"
+    assert scraper.unwrap_redirect("https://l.facebook.com/l.php?u=https%3A%2F%2Fwww.etsy.com%2Flisting%2F1%2Fx&h=AT0") == "https://www.etsy.com/listing/1/x"
+    assert scraper.unwrap_redirect("https://www.target.com/p/x") == "https://www.target.com/p/x"
+    assert scraper.unwrap_redirect("https://www.google.com/url?q=javascript:alert(1)") == "https://www.google.com/url?q=javascript:alert(1)"
+    seen = []
+    def fetch(url):
+        seen.append(url)
+        return url, (FX / "amz_wishlist_p2.html").read_text()
+    monkeypatch.setattr(scraper, "fetch", fetch)
+    data = amazon_import.read_list(g)
+    assert "/hz/wishlist/ls/259CZAROJDX8W" in seen[0] and data["items"][0]["asin"] == "B09XS7JWHH"
+    monkeypatch.setattr(scraper, "fetch", fake_fetch)
+    monkeypatch.setattr(service, "_save_image", lambda i, u: u)
+    it = service.add_item("https://www.google.com/url?q=https://www.bestbuy.com/site/sony-xm5/6505727.p&sa=D")
+    assert it["store"] == "bestbuy.com" and it["price"] == 299.99

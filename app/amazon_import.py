@@ -89,6 +89,7 @@ def read_list(url: str, fetch=None) -> dict:
     url = (url or "").strip()
     if not url.startswith("http"):
         url = "https://" + url
+    url = scraper.unwrap_redirect(url)
     if not scraper.is_amazon_url(url):
         raise ImportError_("That isn't an Amazon link. Paste the share link of your Amazon wish list.")
     try:

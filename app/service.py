@@ -67,6 +67,7 @@ def add_item(url: str, notes: str = "", user_id: int | None = None) -> dict:
     url = url.strip()
     if not url.startswith("http"):
         url = "https://" + url
+    url = scraper.unwrap_redirect(url)
     amazon = scraper.is_amazon_url(url)
     try:
         src = scraper.scrape(url)

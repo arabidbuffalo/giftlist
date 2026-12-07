@@ -64,6 +64,25 @@ def is_amazon_url(url: str) -> bool:
     return bool(re.search(r"(^|\.)amazon\.[a-z.]+$", host)) or host in {"a.co", "amzn.to", "amzn.com"}
 
 
+def unwrap_redirect(url: str) -> str:
+    """Links copied from Google Docs, Gmail, Facebook etc. are wrapped in a redirect; dig out the real one."""
+    from urllib.parse import parse_qs
+
+    for _ in range(3):
+        p = urlparse((url or "").strip())
+        host = p.netloc.lower()
+        q = parse_qs(p.query)
+        inner = None
+        if (host.startswith("www.google.") or host.startswith("google.")) and p.path == "/url":
+            inner = (q.get("q") or q.get("url") or [None])[0]
+        elif host in ("l.facebook.com", "lm.facebook.com", "l.messenger.com", "out.reddit.com") or host.endswith("safelinks.protection.outlook.com"):
+            inner = (q.get("u") or q.get("url") or [None])[0]
+        if not inner or not inner.startswith("http"):
+            return url.strip()
+        url = inner
+    return url.strip()
+
+
 def store_name(url: str) -> str:
     host = urlparse(url).netloc.lower()
     host = re.sub(r"^(www\d?|m|smile)\.", "", host)
