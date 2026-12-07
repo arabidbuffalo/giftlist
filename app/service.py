@@ -76,13 +76,22 @@ def add_item(url: str, notes: str = "", user_id: int | None = None) -> dict:
         # person fill in the rest in the box that opens next.
         log.info("couldn't read %s: %s", url, e)
         track = scraper.clean_amazon_url(getattr(e, "final_url", "") or url) if amazon else url
+        pv = scraper.link_preview(track)          # maybe a link-preview service can see it
         item_id = db.insert_item({
             "user_id": user_id, "source_url": url, "track_url": track, "store": scraper.store_name(track),
-            "name": scraper.name_from_url(track) or "",
+            "name": (pv and pv.name) or scraper.name_from_url(track) or "",
+            "price": pv and pv.price, "currency": (pv and pv.currency) or "USD",
             "notes": notes, "amazon_url": track if amazon else None, "last_checked": db.now(),
-            "manual": 1, "last_error": None,
+            "manual": 2 if (pv and pv.price) else 1, "last_error": None,
         })
-        return {**db.get_item(item_id), "needs_details": True, "read_error": str(e)}
+        if pv and pv.price:
+            db.add_price(item_id, pv.price, None)
+        if pv and pv.image:
+            db.update_item(item_id, {"image": _save_image(item_id, pv.image)})
+        item = db.get_item(item_id)
+        if pv and pv.price and pv.name:
+            return item                            # got everything; no need to ask
+        return {**item, "needs_details": True, "read_error": str(e)}
 
     fields = _fields_from(src)
     fields.update({
@@ -115,8 +124,16 @@ def refresh_item(item_id: int, adopt: bool = False) -> dict | None:
     try:
         p = scraper.scrape(item["track_url"], item.get("variant_key"))
     except FetchError as e:
-        # Hand-entered items are expected to fail; keep quiet and keep the typed-in price.
-        db.update_item(item_id, {"last_error": None if item.get("manual") else str(e), "last_checked": db.now()})
+        # Sites that block us: try the link-preview service (keeping some of the day's allowance for new
+        # links). Hand-entered items are expected to fail; keep quiet and keep the typed-in price.
+        upd = {"last_error": None if item.get("manual") else str(e), "last_checked": db.now()}
+        pv = scraper.link_preview(item["track_url"], reserve=5) if item.get("manual") else None
+        if pv and pv.price:
+            upd.update(price=pv.price, list_price=None, manual=2, last_error=None)
+            db.add_price(item_id, pv.price, None)
+            if pv.image and not item.get("image"):
+                upd["image"] = _save_image(item_id, pv.image)
+        db.update_item(item_id, upd)
         return db.get_item(item_id)
     upd = _fields_from(p)
     if not adopt:

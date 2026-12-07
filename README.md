@@ -98,6 +98,19 @@ items already on your list are greyed out, so importing again later only adds ne
 are regular Amazon items (automatic price checks and sale badges). If Amazon shows its bot check, wait a
 few minutes and try again.
 
+## Sites that block the app (Etsy and others)
+
+When a store turns the app away, it asks **Microlink** (a public link-preview service, the kind that makes
+link previews in chat apps) for the name, photo and price, and fills in whatever it gets. Anything still
+missing is asked for in the "Fill in the details" box. The free service allows a limited number of
+lookups per day; the app keeps some for new links and uses the rest for price checks.
+
+| Variable | Default | |
+|---|---|---|
+| `LINK_PREVIEW_FALLBACK` | true | `false` stops sending blocked links to Microlink |
+| `LINK_PREVIEW_DAILY_LIMIT` | 20 | Lookups per day |
+| `MICROLINK_API_KEY` | *(empty)* | Optional key from microlink.io for a bigger allowance |
+
 ## Etsy
 
 Etsy's website turns away automated visits (HTTP 403), so Etsy links need Etsy's official API:

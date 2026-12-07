@@ -43,7 +43,7 @@ function card(it) {
   const amz = it.amazon_url && it.track_url !== it.amazon_url
     ? ` · <a href="${esc(it.amazon_url)}" target="_blank" rel="noopener">Amazon</a>` : "";
   const stale = it.last_error && !it.manual ? `<div class="warn">⚠ ${esc(it.last_error)}</div>` : "";
-  const handNote = it.manual ? `<div class="hand muted">${it.price ? "Price entered by hand" : "No price yet"}</div>` : "";
+  const handNote = it.manual === 1 ? `<div class="hand muted">${it.price ? "Price entered by hand" : "No price yet"}</div>` : "";
   const oos = it.in_stock === 0 ? `<div class="oos">Out of stock</div>` : "";
   const pr = PRIORITY[it.priority || 0];
   const star = pr.label ? `<span class="star prio-${it.priority}">${pr.icon} ${pr.label}</span>` : "";

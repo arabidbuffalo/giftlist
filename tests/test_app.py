@@ -1,7 +1,8 @@
 import os, pathlib, tempfile
 os.environ["DATA_DIR"] = tempfile.mkdtemp()
 os.environ["REFRESH_HOURS"] = "0"
-os.environ["REQUIRE_INVITE"] = "false"   # most tests sign up freely; test_invites turns it on
+os.environ["REQUIRE_INVITE"] = "false"
+os.environ["LINK_PREVIEW_FALLBACK"] = "false"   # don't call the real preview service in tests   # most tests sign up freely; test_invites turns it on
 
 import pytest
 from app import db, scraper, service
@@ -687,3 +688,53 @@ def test_unwrap_redirect_links(monkeypatch):
     monkeypatch.setattr(service, "_save_image", lambda i, u: u)
     it = service.add_item("https://www.google.com/url?q=https://www.bestbuy.com/site/sony-xm5/6505727.p&sa=D")
     assert it["store"] == "bestbuy.com" and it["price"] == 299.99
+
+
+class _MLResp:
+    def __init__(self, code, body): self.status_code, self._b = code, body
+    def json(self): return self._b
+
+
+def test_link_preview_fallback(monkeypatch):
+    import curl_cffi.requests as creq
+    calls = []
+    answers = {}
+    def get(url, params=None, headers=None, **k):
+        calls.append(params["url"])
+        return answers.get(params["url"], _MLResp(200, {"status": "fail", "message": "blocked"}))
+    monkeypatch.setattr(creq, "get", get)
+    monkeypatch.setattr(scraper, "_preview_used", {})
+    monkeypatch.setattr(scraper, "PREVIEW_ENABLED", True)
+    def blocked(url): raise scraper.BlockedError("www.etsy.com blocked the request (HTTP 403).", url)
+    monkeypatch.setattr(scraper, "fetch", blocked)
+    monkeypatch.setattr(service, "_save_image", lambda i, u: u)
+    full = "https://www.etsy.com/listing/111111111/reindeer-mug"
+    answers[full] = _MLResp(200, {"status": "success", "data": {"title": "Reindeer Mug - Etsy",
+        "image": {"url": "https://i.etsystatic.com/mug.jpg"}, "price": "24.00", "currency": "USD"}})
+    it = service.add_item(full)
+    assert (it["name"], it["price"], it["image"], it["manual"]) == ("Reindeer Mug", 24.0, "https://i.etsystatic.com/mug.jpg", 2)
+    assert "needs_details" not in it                    # nothing left to ask
+    # name + photo but no price -> the box still opens, pre-filled
+    part = "https://www.etsy.com/listing/222222222/wool-socks"
+    answers[part] = _MLResp(200, {"status": "success", "data": {"title": "Cozy Wool Socks | Etsy", "image": {"url": "https://i.etsystatic.com/s.jpg"}}})
+    it2 = service.add_item(part)
+    assert it2["needs_details"] and it2["name"] == "Cozy Wool Socks" and it2["image"] and it2["manual"] == 1
+    # the preview service got a block page too -> ignored
+    bad = "https://www.etsy.com/listing/333333333/blocked-thing"
+    answers[bad] = _MLResp(200, {"status": "success", "data": {"title": "Access Denied"}})
+    it3 = service.add_item(bad)
+    assert it3["needs_details"] and it3["name"] == "Blocked Thing" and it3["price"] is None
+    # later price checks use the preview too, and pick up price changes
+    answers[full] = _MLResp(200, {"status": "success", "data": {"title": "Reindeer Mug - Etsy", "price": "19.50"}})
+    r = service.refresh_item(it["id"])
+    assert r["price"] == 19.5 and r["manual"] == 2 and r["last_error"] is None
+    # hand-typed items get upgraded when the preview finds a price
+    answers[part] = _MLResp(200, {"status": "success", "data": {"title": "Cozy Wool Socks | Etsy", "price": "12"}})
+    db.update_item(it2["id"], {"price": 15, "manual": 1})
+    assert service.refresh_item(it2["id"])["price"] == 12
+    # daily allowance: refreshes stop early, leaving room for new links
+    monkeypatch.setattr(scraper, "PREVIEW_DAILY_LIMIT", len(calls) + 5)
+    n = len(calls); service.refresh_item(it["id"]); assert len(calls) == n
+    assert scraper.link_preview(full) is not None
+    monkeypatch.setattr(scraper, "PREVIEW_ENABLED", False)
+    assert scraper.link_preview(full) is None

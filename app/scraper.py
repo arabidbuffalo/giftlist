@@ -266,6 +266,69 @@ def etsy_api(url: str) -> Product:
     return p
 
 
+# ---------------------------------------------------------------- link-preview fallback (Microlink)
+# Sites like Etsy turn away our own requests. A public link-preview service (the kind that makes the
+# preview cards in chat apps) may be allowed to read them, so we ask it for the name, photo and price.
+
+PREVIEW_ENABLED = os.environ.get("LINK_PREVIEW_FALLBACK", "true").lower() in ("1", "true", "yes")
+MICROLINK_API_KEY = os.environ.get("MICROLINK_API_KEY", "")
+PREVIEW_DAILY_LIMIT = int(os.environ.get("LINK_PREVIEW_DAILY_LIMIT", "20" if not MICROLINK_API_KEY else "400"))
+_preview_used: dict[str, int] = {}
+_BLOCK_TITLES = ("access denied", "just a moment", "pardon our interruption", "captcha", "are you a robot",
+                 "attention required", "forbidden", "robot check", "page not found", "403")
+
+
+def preview_budget_left() -> int:
+    from datetime import date
+    today = date.today().isoformat()
+    for k in list(_preview_used):
+        if k != today:
+            del _preview_used[k]
+    return PREVIEW_DAILY_LIMIT - _preview_used.get(today, 0)
+
+
+def link_preview(url: str, reserve: int = 0) -> Product | None:
+    """Ask the link-preview service about a page we can't read ourselves. None if it can't help."""
+    if not PREVIEW_ENABLED or preview_budget_left() <= reserve:
+        return None
+    from datetime import date
+
+    from curl_cffi import requests as creq
+
+    _preview_used[date.today().isoformat()] = _preview_used.get(date.today().isoformat(), 0) + 1
+    price_sel = ('meta[property="product:price:amount"], meta[property="og:price:amount"], '
+                 'meta[itemprop="price"], [itemprop="price"]')
+    params = {"url": url, "data.price.selector": price_sel, "data.price.attr": "content",
+              "data.currency.selector": 'meta[property="product:price:currency"], meta[itemprop="priceCurrency"]',
+              "data.currency.attr": "content"}
+    endpoint, headers = "https://api.microlink.io/", {}
+    if MICROLINK_API_KEY:
+        endpoint, headers = "https://pro.microlink.io/", {"x-api-key": MICROLINK_API_KEY}
+    try:
+        r = creq.get(endpoint, params=params, headers=headers, timeout=TIMEOUT + 10)
+        body = r.json()
+    except Exception as e:
+        log.info("link preview failed for %s: %s", url, e)
+        return None
+    if r.status_code != 200 or body.get("status") != "success":
+        log.info("link preview for %s: %s %s", url, r.status_code, body.get("message") or body.get("code"))
+        return None
+    d = body.get("data") or {}
+    title = (d.get("title") or "").strip()
+    if not title or any(b in title.lower() for b in _BLOCK_TITLES):
+        return None   # the preview service got a block page too
+    p = Product(url=url, store=store_name(url))
+    root = re.sub(r"\.(com|net|org|co\.uk|ca)$", "", p.store).split(".")[-1]
+    p.name = re.sub(rf"\s*[:|\-–]\s*{re.escape(root)}(\.com)?\s*$", "", title, flags=re.I).strip() or title
+    if p.name.lower() in (root, p.store):
+        return None
+    img = d.get("image") or {}
+    p.image = img.get("url") if isinstance(img, dict) else (img if isinstance(img, str) else None)
+    p.price = parse_price(d.get("price"))
+    p.currency = (d.get("currency") or "USD") if p.price else None
+    return p
+
+
 def name_from_url(url: str) -> str | None:
     """A readable guess at the product name from the link itself, for sites that block us."""
     path = urlparse(url).path.rstrip("/")
