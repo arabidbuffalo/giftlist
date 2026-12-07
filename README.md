@@ -90,6 +90,14 @@ The small line next to each store name is the item's recent price trend.
 - Links that can't be read (blocked sites, non-store pages) are still added. Just fill in the name
   and price yourself.
 
+## Importing an Amazon wish list
+
+Under the add box, **Import from an Amazon wish list**: on Amazon open the list, tap **Share**, copy the link
+and paste it in. The list must be set to *Shared* or *Public*. You'll see every item with a checkbox;
+items already on your list are greyed out, so importing again later only adds new ones. Imported items
+are regular Amazon items (automatic price checks and sale badges). If Amazon shows its bot check, wait a
+few minutes and try again.
+
 ## Etsy
 
 Etsy's website turns away automated visits (HTTP 403), so Etsy links need Etsy's official API:

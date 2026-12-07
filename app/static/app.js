@@ -417,6 +417,66 @@ $("#editPhoto").addEventListener("change", async e => {
   finally { btn.disabled = false; e.target.value = ""; }
 });
 
+// ---- import an Amazon wish list
+let importData = null;
+function importReset() {
+  importData = null;
+  $("#importStep1").reset(); $("#importStep1").hidden = false; $("#importStep2").hidden = true;
+  document.querySelectorAll("#importDlg .status").forEach(x => x.hidden = true);
+  $("#importClose").hidden = false;
+}
+$("#importLink").addEventListener("click", e => { e.preventDefault(); importReset(); $("#importDlg").showModal(); });
+function importChosen() {
+  return [...document.querySelectorAll("#importItems input[data-i]:checked")].map(x => importData.items[+x.dataset.i]);
+}
+function importButtonLabel() {
+  const n = importChosen().length;
+  $("#importGo").textContent = n ? `Import ${n} ${n === 1 ? "item" : "items"}` : "Import";
+  $("#importGo").disabled = !n;
+}
+$("#importStep1").addEventListener("submit", async e => {
+  e.preventDefault(); const f = e.target, st = $(".status", f), btn = $("#importRead");
+  btn.disabled = true; st.className = "status"; st.innerHTML = `<span class="spinner"></span>Reading your list… (big lists take a little while)`; st.hidden = false;
+  try {
+    importData = await api("/api/import/amazon/preview", { method: "POST", body: { url: f.url.value, list: state.owner?.username } });
+    const fresh = importData.items.filter(i => !i.already).length;
+    $("#importListName").textContent = importData.list_name || "Your wish list";
+    $("#importCount").textContent = `· ${importData.items.length} items` + (fresh < importData.items.length ? `, ${importData.items.length - fresh} already on your list` : "");
+    $("#importItems").innerHTML = importData.items.map((it, i) => `
+      <li class="${it.already ? "already" : ""}"><label>
+        <input type="checkbox" data-i="${i}" ${it.already ? "disabled" : "checked"}>
+        ${it.image ? `<img src="${esc(it.image)}" alt="" loading="lazy" referrerpolicy="no-referrer"
+            onerror="this.replaceWith(Object.assign(document.createElement('span'),{className:'noimg-sm',textContent:'🎁'}))">`
+          : `<span class="noimg-sm">🎁</span>`}
+        <span class="imp-text"><span class="imp-name">${esc(it.name || it.asin)}</span>
+          <span class="muted small">${it.already ? "Already on your list" : it.price ? money(it.price) : "No price shown"}</span></span>
+      </label></li>`).join("");
+    $("#importAll").checked = fresh > 0; $("#importAll").disabled = !fresh;
+    f.hidden = true; $("#importStep2").hidden = false; $("#importClose").hidden = true; st.hidden = true;
+    importButtonLabel();
+  } catch (x) { st.className = "status error"; st.textContent = x.message; }
+  finally { btn.disabled = false; }
+});
+$("#importItems").addEventListener("change", importButtonLabel);
+$("#importAll").addEventListener("change", e => {
+  document.querySelectorAll("#importItems input[data-i]:not(:disabled)").forEach(x => x.checked = e.target.checked);
+  importButtonLabel();
+});
+$("#importBack").addEventListener("click", importReset);
+$("#importGo").addEventListener("click", async () => {
+  const picked = importChosen(), st = $("#importStep2 .status"), btn = $("#importGo");
+  btn.disabled = true; st.className = "status"; st.innerHTML = `<span class="spinner"></span>Adding…`; st.hidden = false;
+  try {
+    const r = await api("/api/import/amazon", { method: "POST", body: {
+      items: picked.map(({ asin, name, price, image }) => ({ asin, name, price, image })),
+      host: importData.host, list: state.owner?.username } });
+    $("#importDlg").close();
+    await load();
+    setStatus(`Imported ${r.added} ${r.added === 1 ? "item" : "items"} from Amazon.` +
+              (r.skipped ? ` ${r.skipped} skipped (already on the list).` : "") + " Pictures will fill in over the next minute.");
+  } catch (x) { st.className = "status error"; st.textContent = x.message; btn.disabled = false; }
+});
+
 // temporary password from the admin -> must pick a new one before doing anything else
 function askNewPassword(current = "") {
   const d = $("#mustChangeDlg"), f = $("#mustChangeForm");

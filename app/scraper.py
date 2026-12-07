@@ -139,7 +139,7 @@ def _looks_blocked(final: str, status: int, text: str) -> bool:
     if not is_amazon_url(final):
         return status in (403, 429)   # most bot walls (Etsy, Walmart, ...) answer "forbidden"
     head = text[:30000].lower()
-    if "productTitle" in text:
+    if "productTitle" in text or "itemName_" in text or "g-item-sortable" in text:  # product or wish list page
         return False
     return status == 503 or "captcha" in head or "/errors/validatecaptcha" in head or "robot check" in head
 

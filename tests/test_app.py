@@ -585,3 +585,84 @@ def test_admin_can_edit_other_lists(tmp_path, monkeypatch):
         assert kid.post("/api/items", json={"url": "https://x.com/y", "list": "mom"}).status_code == 403
         assert kid.post("/api/refresh-all?list=mom").status_code == 403
         assert mom.get("/api/lists/mom").json()["items"][0]["notes"] in ("size M", "")
+
+
+def wishlist_fetch(log=None):
+    def fetch(url):
+        (log if log is not None else []).append(url)
+        if "a.co/d/" in url:
+            return "https://www.amazon.com/hz/wishlist/ls/3K1ABCDEF?ref_=wl_share", ""
+        if "/hz/wishlist/ls/3K1ABCDEF" in url:
+            return url, (FX / "amz_wishlist_p1.html").read_text()
+        if "/hz/wishlist/slv/items" in url:
+            return url, (FX / "amz_wishlist_p2.html").read_text()
+        if "/hz/wishlist/ls/PRIVATE123" in url:
+            return "https://www.amazon.com/ap/signin?openid=x", "<html><form name='signIn'>Sign in</form></html>"
+        raise scraper.FetchError("nope")
+    return fetch
+
+
+def test_amazon_wishlist_reader(monkeypatch):
+    from app import amazon_import
+    calls = []
+    monkeypatch.setattr(scraper, "fetch", wishlist_fetch(calls))
+    data = amazon_import.read_list("https://www.amazon.com/hz/wishlist/ls/3K1ABCDEF?ref_=wl_share")
+    assert data["list_name"] == "Christmas 2026"
+    assert [i["asin"] for i in data["items"]] == ["B0BBBBBBB1", "B0CCCCCCC2", "B09XS7JWHH"]   # both pages
+    first, second, third = data["items"]
+    assert (first["name"], first["price"], first["image"]) == ("LEGO Icons Orchid Building Set 10311", 49.99,
+                                                              "https://m.media-amazon.com/images/I/71abc.jpg")
+    assert second["price"] is None and third["price"] == 328.0
+    assert first["url"] == "https://www.amazon.com/dp/B0BBBBBBB1"
+    assert len(calls) == 2 and "paginationToken=abc" in calls[1]
+    # short share links are followed; other link shapes work too
+    assert len(amazon_import.read_list("https://a.co/d/abc123")["items"]) == 3
+    assert amazon_import.list_id("https://www.amazon.com/hz/wishlist/genericItemsPage/3K1ABCDEF?type=wishlist") == "3K1ABCDEF"
+    # friendly errors
+    for url, msg in [("https://www.target.com/x", "isn't an Amazon link"), ("https://www.amazon.com/dp/B0BBBBBBB1", "isn't a wish list"),
+                     ("https://www.amazon.com/hz/wishlist/ls/PRIVATE123", "private")]:
+        with pytest.raises(amazon_import.ImportError_, match=msg):
+            amazon_import.read_list(url)
+    def blocked(url): raise scraper.BlockedError("captcha", url)
+    monkeypatch.setattr(scraper, "fetch", blocked)
+    with pytest.raises(amazon_import.ImportError_, match="bot check"):
+        amazon_import.read_list("https://www.amazon.com/hz/wishlist/ls/3K1ABCDEF")
+
+
+def test_amazon_import_api(tmp_path, monkeypatch):
+    from fastapi.testclient import TestClient
+    from app.main import app
+    monkeypatch.setattr(db, "DB_PATH", str(tmp_path / "imp.db"))
+    monkeypatch.setattr(scraper, "fetch", wishlist_fetch())
+    saved = []
+    monkeypatch.setattr(service, "_save_image", lambda i, u: saved.append(u) or u)
+    with TestClient(app) as admin, TestClient(app) as me, TestClient(app) as kid:
+        signup(admin, "boss"); signup(me, "shopper"); signup(kid, "kid")
+        link = "https://www.amazon.com/hz/wishlist/ls/3K1ABCDEF"
+        assert kid.post("/api/import/amazon/preview", json={"url": link, "list": "shopper"}).status_code == 403
+        prev = me.post("/api/import/amazon/preview", json={"url": link}).json()
+        assert [i["already"] for i in prev["items"]] == [False, False, False] and prev["host"] == "www.amazon.com"
+        picked = [i for i in prev["items"] if i["asin"] != "B0CCCCCCC2"]
+        evil = {"asin": "B000EVIL00", "name": "x", "price": 5, "image": "http://192.168.1.1/admin.png"}
+        r = me.post("/api/import/amazon", json={"items": picked + [evil], "host": "www.amazon.com"}).json()
+        assert r == {"added": 3, "skipped": 0}
+        items = {i["name"]: i for i in me.get("/api/lists/shopper").json()["items"]}
+        lego = items["LEGO Icons Orchid Building Set 10311"]
+        assert lego["price"] == 49.99 and lego["track_url"] == "https://www.amazon.com/dp/B0BBBBBBB1" and lego["amazon_url"]
+        assert items["x"]["image"] is None                     # only Amazon's image servers are trusted
+        import time; time.sleep(0.3)
+        assert "http://192.168.1.1/admin.png" not in saved
+        # importing again skips what's already there
+        prev2 = me.post("/api/import/amazon/preview", json={"url": link}).json()
+        assert [i["already"] for i in prev2["items"]] == [True, False, True]
+        assert me.post("/api/import/amazon", json={"items": prev2["items"]}).json() == {"added": 1, "skipped": 2}
+        # bad data from the browser is ignored, not trusted
+        bad = me.post("/api/import/amazon", json={"items": [{"asin": "../../etc", "name": "x"},
+                                                            {"asin": "B0DDDDDDD3", "price": -4}], "host": "evil.com"}).json()
+        assert bad == {"added": 1, "skipped": 1}
+        odd = [i for i in me.get("/api/lists/shopper").json()["items"] if "B0DDDDDDD3" in i["track_url"]][0]
+        assert odd["price"] is None and odd["track_url"].startswith("https://www.amazon.com/")
+        # the admin can import into someone else's list
+        assert admin.post("/api/import/amazon", json={"items": picked[:1], "list": "kid"}).json()["added"] == 1
+        assert len(kid.get("/api/lists/kid").json()["items"]) == 1
+        assert kid.post("/api/import/amazon", json={"items": picked[:1], "list": "shopper"}).status_code == 403

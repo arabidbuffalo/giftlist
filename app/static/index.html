@@ -25,6 +25,7 @@
     <input id="addUrl" type="url" inputmode="url" placeholder="Paste a product link…" required autocomplete="off">
     <button type="submit" id="addBtn">Add</button>
   </form>
+  <p class="admin-only import-link"><a href="#" id="importLink">Import from an Amazon wish list</a></p>
   <p id="addStatus" class="status" hidden></p>
   <div class="filters">
     <label class="chip"><input type="checkbox" id="saleOnly"> On sale</label>
@@ -154,6 +155,30 @@
       <button value="save" id="saveBtn">Save</button>
     </div>
   </form>
+</dialog>
+
+<dialog id="importDlg">
+  <div class="dlg-body">
+    <h2>Import from Amazon</h2>
+    <form id="importStep1" class="stack">
+      <p class="muted small">On Amazon, open your wish list, tap <b>Share</b>, and copy the link. The list needs to be
+        set to <b>Shared</b> or <b>Public</b>.</p>
+      <input name="url" type="url" inputmode="url" placeholder="Paste the wish list link…" required autocomplete="off">
+      <button id="importRead">Read the list</button>
+      <p class="status" hidden></p>
+    </form>
+    <div id="importStep2" hidden>
+      <p class="small"><b id="importListName"></b> <span class="muted" id="importCount"></span></p>
+      <label class="chip select-all"><input type="checkbox" id="importAll" checked> Select all</label>
+      <ul id="importItems" class="import-items"></ul>
+      <p class="status" hidden></p>
+      <div class="dlg-actions">
+        <button type="button" class="ghost" id="importBack">Back</button>
+        <button type="button" id="importGo">Import</button>
+      </div>
+    </div>
+    <div class="dlg-actions" id="importClose"><button type="button" class="ghost" data-close>Close</button></div>
+  </div>
 </dialog>
 
 <dialog id="manualDlg">

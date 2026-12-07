@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 import json
+from typing import List
+from urllib.parse import urlparse
 import logging
 import os
 from contextlib import asynccontextmanager
@@ -11,7 +13,7 @@ from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
-from . import accounts, db, mailer, service
+from . import accounts, amazon_import, db, mailer, service
 
 logging.basicConfig(level=os.environ.get("LOG_LEVEL", "INFO"), format="%(asctime)s %(levelname)s %(name)s: %(message)s")
 log = logging.getLogger("giftlist")
@@ -376,6 +378,44 @@ def edit_item(item_id: int, body: ItemPatch, request: Request):
     elif body.variant_key and body.variant_key != item.get("variant_key"):
         service.set_variant(item_id, body.variant_key)
     return _present(db.get_item(item_id))
+
+
+class ImportPreview(BaseModel):
+    url: str
+    list: str | None = None
+
+
+class ImportPick(BaseModel):
+    asin: str
+    name: str | None = None
+    price: float | None = None
+    image: str | None = None
+
+
+class ImportItems(BaseModel):
+    items: List[ImportPick]
+    host: str = "www.amazon.com"
+    list: str | None = None
+
+
+@app.post("/api/import/amazon/preview")
+def amazon_preview(body: ImportPreview, request: Request):
+    owner = list_owner_for(require_user(request), body.list)
+    try:
+        data = amazon_import.read_list(body.url)
+    except amazon_import.ImportError_ as e:
+        raise HTTPException(400, str(e))
+    have = amazon_import.existing_asins(owner["id"])
+    for it in data["items"]:
+        it["already"] = it["asin"] in have
+    data["host"] = urlparse(data["items"][0]["url"]).netloc if data["items"] else "www.amazon.com"
+    return data
+
+
+@app.post("/api/import/amazon")
+def amazon_import_items(body: ImportItems, request: Request):
+    owner = list_owner_for(require_user(request), body.list)
+    return amazon_import.import_items(owner["id"], [i.model_dump() for i in body.items], body.host)
 
 
 @app.post("/api/items/{item_id}/image")
