@@ -118,6 +118,35 @@ def clean_birthday(birthday: str | None) -> str | None:
     return d.isoformat()
 
 
+def local_today() -> date:
+    """Today in the server's time zone (TZ setting), so effects switch at local midnight."""
+    try:
+        from zoneinfo import ZoneInfo
+        return datetime.now(ZoneInfo(os.environ.get("TZ") or "UTC")).date()
+    except Exception:
+        return date.today()
+
+
+EFFECTS = os.environ.get("EFFECTS", "auto").lower()   # auto / off / snow / confetti
+
+
+def effect_for(user: dict | None, today: date | None = None) -> str | None:
+    """Falling decoration for a page: confetti in someone's birthday month, snow in December.
+
+    A December birthday gets confetti up to and including the birthday, then snow.
+    Worked out on the server so viewers never learn anyone's birthday date."""
+    if EFFECTS in ("off", "none", "false"):
+        return None
+    if EFFECTS in ("snow", "confetti"):
+        return EFFECTS
+    today = today or local_today()
+    b = (user or {}).get("birthday")
+    if b and len(b) >= 10 and int(b[5:7]) == today.month:
+        if today.month != 12 or today.day <= int(b[8:10]):
+            return "confetti"
+    return "snow" if today.month == 12 else None
+
+
 def birthday_month(user: dict) -> int | None:
     b = user.get("birthday")
     return int(b[5:7]) if b and len(b) >= 7 else None

@@ -1,6 +1,6 @@
 const $ = (s, el = document) => el.querySelector(s);
 // state.admin = "the signed-in person owns the list on screen" (edit controls show only then)
-const state = { items: [], admin: false, editing: null, me: null, owner: null, site: "Wishlists", theme: "auto",
+const state = { items: [], admin: false, editing: null, me: null, owner: null, site: "Wishlists", effect: null,
                 emailReset: false, signup: { open: true, invite_required: true }, lastInvite: null };
 
 async function api(path, opts = {}) {
@@ -235,7 +235,7 @@ function route() {
 function showOnly(id) { for (const v of ["landing", "listView", "resetView"]) $("#" + v).hidden = v !== id; }
 
 async function showReset() {
-  showOnly("resetView"); setHeader(false); applyTheme(state.theme, state.site);
+  showOnly("resetView"); setHeader(false); setPage(state.site, state.effect);
   const token = new URLSearchParams(location.search).get("token") || "";
   const ok = token && (await api(`/api/password/reset/${encodeURIComponent(token)}`)).valid;
   $("#resetForm").hidden = !ok; $("#resetBad").hidden = ok;
@@ -266,7 +266,7 @@ async function showLanding() {
   document.body.classList.remove("admin");
   showOnly("landing");
   setHeader(false);
-  applyTheme(state.theme, state.site); document.title = state.site;
+  setPage(state.site, state.effect);
   $("#authPanel").hidden = !!state.me; $("#signedInPanel").hidden = !state.me;
   const waiting = !state.me && state.signup.existing_items;
   $("#claimNotice").hidden = !waiting;
@@ -296,7 +296,7 @@ async function showList(username) {
   if (asAdmin) $("#adminEditing").textContent = `You're editing ${possessive(data.owner.display_name)} list as the admin. Changes show up on their list.`;
   document.body.classList.toggle("admin", state.admin);
   const title = `${possessive(data.owner.display_name)} Wishlist`;
-  applyTheme(state.theme, title, data.owner.birthday_month); document.title = title;
+  setPage(title, data.effect);
   setHeader(true);
   render();
 }
@@ -600,7 +600,7 @@ $("#accountForm").addEventListener("submit", async e => {
       f.current.value = f.new.value = ""; done.push("Password changed; other devices were signed out.");
     }
     st.className = "status"; st.textContent = done.join(" ") || "Nothing to change."; st.hidden = false;
-    if (done.length && state.owner) showList(state.owner.username);   // refresh name / birthday theme
+    if (done.length && state.owner) showList(state.owner.username);   // refresh name / birthday confetti
   } catch (err) { st.className = "status error"; st.textContent = err.message; st.hidden = false; }
 });
 $("#signOutBtn").addEventListener("click", async () => {
@@ -614,39 +614,35 @@ $("#refreshAll").addEventListener("click", async () => {
 $("#saleOnly").addEventListener("change", render);
 $("#sort").addEventListener("change", render);
 
-// ---- theme: birthday look on someone's list during their birthday month, Christmas in Nov–Dec, normal otherwise
-function pickTheme(setting, birthdayMonth) {
-  const preview = new URLSearchParams(location.search).get("theme");   // e.g. ?theme=christmas to preview
-  const forced = preview || (setting && setting !== "auto" ? setting : null);
-  if (forced) return ["christmas", "birthday"].includes(forced) ? forced : "default";
-  const m = new Date().getMonth() + 1;
-  if (birthdayMonth && m === birthdayMonth) return "birthday";
-  return m >= 11 ? "christmas" : "default";
+// ---- falling decorations: the server says "snow", "confetti" or nothing (?effect=snow|confetti|none previews)
+const CONFETTI_COLOURS = ["#ff79c6", "#bd93f9", "#8be9fd", "#50fa7b", "#f1fa8c", "#ffb86c", "#ff5555"];
+function setPage(title, effect) {
+  if (title != null) { $("#title").textContent = title; document.title = title; }
+  const preview = new URLSearchParams(location.search).get("effect");
+  if (preview) effect = preview === "none" ? null : preview;
+  let fx = $(".fx");
+  if (fx && fx.dataset.kind === effect) return;
+  fx?.remove();
+  if (effect !== "snow" && effect !== "confetti") return;
+  fx = Object.assign(document.createElement("div"), { className: `fx ${effect}` });
+  fx.dataset.kind = effect; fx.setAttribute("aria-hidden", "true");
+  const n = effect === "snow" ? 18 : 28;
+  for (let i = 0; i < n; i++) {
+    const p = document.createElement("i");
+    p.style.left = `${Math.random() * 100}%`;
+    p.style.animationDuration = `${(effect === "snow" ? 9 : 6) + Math.random() * (effect === "snow" ? 12 : 7)}s`;
+    p.style.animationDelay = `${-Math.random() * 20}s`;
+    if (effect === "snow") { p.textContent = "❄"; p.style.fontSize = `${8 + Math.random() * 10}px`; }
+    else { p.style.background = CONFETTI_COLOURS[i % CONFETTI_COLOURS.length];
+           const w = 6 + Math.random() * 5; p.style.width = `${w}px`; p.style.height = `${w * 1.6}px`; }
+    fx.appendChild(p);
+  }
+  document.body.appendChild(fx);
 }
-function applyTheme(setting, title, birthdayMonth) {
-  const theme = pickTheme(setting, birthdayMonth), emoji = { christmas: "🎄", birthday: "🎂" }[theme] || "";
-  document.documentElement.dataset.theme = theme;
-  if (title != null) $("#title").innerHTML = (emoji ? `<span class="theme-emoji">${emoji}</span>` : "") + esc(title);
-  document.querySelector("link[rel=icon]").href =
-    `data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>${emoji || "🎁"}</text></svg>`;
-  let snow = $(".snow");
-  if (theme === "christmas" && !snow) {
-    snow = Object.assign(document.createElement("div"), { className: "snow" });
-    snow.setAttribute("aria-hidden", "true");
-    for (let i = 0; i < 18; i++) {
-      const f = document.createElement("i"); f.textContent = "❄";
-      f.style.left = `${Math.random() * 100}%`; f.style.fontSize = `${8 + Math.random() * 10}px`;
-      f.style.animationDuration = `${9 + Math.random() * 12}s`; f.style.animationDelay = `${-Math.random() * 20}s`;
-      snow.appendChild(f);
-    }
-    document.body.appendChild(snow);
-  } else if (theme !== "christmas" && snow) snow.remove();
-}
-applyTheme();   // right away from the date, before the server answers
 
 async function init() {
   const me = await api("/api/me");
-  state.me = me.user; state.site = me.title; state.theme = me.theme;
+  state.me = me.user; state.site = me.title; state.effect = me.effect;
   $("#signupTab").hidden = !me.signup.open;
   state.signup = me.signup;
   if (me.user?.must_change_password) { await route(); return askNewPassword(); }

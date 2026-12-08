@@ -68,7 +68,7 @@ If port 8080 is already in use, change the left side of the port line, e.g. `"80
 | `SMTP_USER` / `SMTP_PASSWORD` | *(empty)* | Login for the mail server |
 | `SMTP_FROM` | `SMTP_USER` | Address the emails come from |
 | `SMTP_SECURITY` | starttls | `starttls` (port 587), `ssl` (port 465) or `none` |
-| `THEME` | auto | `auto` = birthday look on a person's list during their birthday month, Christmas look in Nov–Dec, normal otherwise. Or force `christmas`, `birthday` or `default`. |
+| `EFFECTS` | auto | `auto` = snow in December, confetti on a person's list in their birthday month (a December birthday gets confetti through the birthday, then snow). `off` turns them off; `snow` or `confetti` forces one. |
 | `REFRESH_HOURS` | 12 | How often all prices are re-checked (0 = never) |
 | `SALE_DROP_PERCENT` | 5 | A price this % below the item's usual price counts as a sale |
 
@@ -133,8 +133,8 @@ the "Fill in the details" box: the name comes from the link, you type the price 
   makes one account and expires after 7 days; unused ones can be cancelled from the same screen.
 - **Purchased** items are hidden from everyone but the list's owner.
 - **Account** (top right) changes your password or signs you out. Changing it signs out your other devices.
-- **Birthday** (asked at sign-up, editable under Account) gives that person's list the birthday look
-  for the whole month. Other people only ever see the month.
+- **Birthday** (asked at sign-up, editable under Account) makes confetti fall on that person's list during
+  their birthday month. Nobody else ever sees the date.
 - **Forgot a password?** "Forgot password?" on the sign-in page sends a request to the admin (the
   first account). When the admin signs in, a yellow box lists the requests with a **Make temporary
   password** button; share the password it shows, and the person picks a new one on their next sign-in.

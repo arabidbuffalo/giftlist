@@ -4,3 +4,4 @@ curl_cffi>=0.9
 beautifulsoup4>=4.12
 lxml>=5.0
 apscheduler>=3.10,<4
+tzdata>=2024.1

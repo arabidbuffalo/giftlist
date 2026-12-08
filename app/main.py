@@ -20,7 +20,6 @@ log = logging.getLogger("giftlist")
 
 REFRESH_HOURS = float(os.environ.get("REFRESH_HOURS", "12"))
 SITE_TITLE = os.environ.get("SITE_TITLE") or "Wishlists"  # heading on the landing page
-THEME = os.environ.get("THEME", "auto").lower()  # auto / christmas / birthday / default
 HERE = os.path.dirname(__file__)
 
 scheduler = BackgroundScheduler()
@@ -263,7 +262,7 @@ def reset_password(body: Reset, request: Request, response: Response):
 
 @app.get("/api/me")
 def me(request: Request):
-    return {"user": accounts.public(current_user(request)), "title": SITE_TITLE, "theme": THEME,
+    return {"user": accounts.public(current_user(request)), "title": SITE_TITLE, "effect": accounts.effect_for(None),
             "signup": accounts.signup_state(), "email_reset": mailer.enabled(), "refresh_hours": REFRESH_HOURS}
 
 
@@ -295,8 +294,8 @@ def get_list(username: str, request: Request):
     items = db.all_items(owner["id"])
     if not can_edit:
         items = [i for i in items if not i["purchased"]]  # purchased items are only for whoever manages the list
-    return {"owner": {"username": owner["username"], "display_name": owner["display_name"],
-                      "birthday_month": accounts.birthday_month(owner)},  # month only, for the theme
+    return {"owner": {"username": owner["username"], "display_name": owner["display_name"]},
+            "effect": accounts.effect_for(owner),   # snow / confetti / None
             "is_owner": is_owner, "can_edit": can_edit, "items": [_present(i) for i in items]}
 
 

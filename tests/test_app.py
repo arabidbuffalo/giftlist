@@ -338,9 +338,9 @@ def test_profile_and_birthday_month():
         u = c.patch("/api/account", json={"display_name": "Birthday Person", "email": "b@x.io", "birthday": "1985-07-04"}).json()["user"]
         assert (u["display_name"], u["email"], u["birthday"]) == ("Birthday Person", "b@x.io", "1985-07-04")
         owner = guest.get("/api/lists/bday").json()["owner"]
-        assert owner["birthday_month"] == 7 and "birthday" not in owner and "email" not in owner   # month only
+        assert "birthday" not in owner and "email" not in owner and "birthday_month" not in owner   # nothing about dates
         assert c.patch("/api/account", json={"birthday": ""}).json()["user"]["birthday"] is None
-        assert guest.get("/api/lists/bday").json()["owner"]["birthday_month"] is None
+        assert "effect" in guest.get("/api/lists/bday").json()
         assert guest.patch("/api/account", json={"display_name": "x"}).status_code == 401
 
 
@@ -781,3 +781,40 @@ def test_protected_sites_skip_straight_to_fill_in(monkeypatch):
     service.add_item("https://www.walmart.com/ip/cozy-blanket/123456789")
     service.add_item("https://www.walmart.com/ip/other-thing/987654321")
     assert len(calls) == 1
+
+
+def test_snow_and_confetti_rules(monkeypatch):
+    from datetime import date
+    from app import accounts
+    monkeypatch.setattr(accounts, "EFFECTS", "auto")
+    fx = accounts.effect_for
+    june, march = {"birthday": "1990-06-14"}, {"birthday": "1988-03-02"}
+    dec = {"birthday": "1995-12-15"}
+    assert fx(june, date(2026, 6, 1)) == "confetti" and fx(june, date(2026, 6, 30)) == "confetti"
+    assert fx(june, date(2026, 7, 1)) is None and fx(march, date(2026, 6, 10)) is None
+    assert fx(june, date(2026, 12, 5)) == "snow" and fx(None, date(2026, 12, 5)) == "snow"   # December: snow
+    assert fx(None, date(2026, 11, 30)) is None                                               # no Christmas in November
+    # December birthday: confetti until and including the day, then snow
+    assert fx(dec, date(2026, 12, 1)) == "confetti" and fx(dec, date(2026, 12, 15)) == "confetti"
+    assert fx(dec, date(2026, 12, 16)) == "snow" and fx(dec, date(2026, 12, 31)) == "snow"
+    assert fx({"birthday": None}, date(2026, 3, 3)) is None
+    monkeypatch.setattr(accounts, "EFFECTS", "off")
+    assert fx(dec, date(2026, 12, 1)) is None
+    monkeypatch.setattr(accounts, "EFFECTS", "confetti")
+    assert fx(None, date(2026, 5, 5)) == "confetti"
+
+
+def test_list_reports_effect(monkeypatch):
+    from fastapi.testclient import TestClient
+    from datetime import date
+    from app import accounts
+    from app.main import app
+    monkeypatch.setattr(accounts, "EFFECTS", "auto")
+    monkeypatch.setattr(accounts, "local_today", lambda: date(2026, 12, 10))
+    with TestClient(app) as c, TestClient(app) as guest:
+        signup(c, "decbaby")
+        c.patch("/api/account", json={"birthday": "2001-12-20"})
+        assert guest.get("/api/lists/decbaby").json()["effect"] == "confetti"
+        assert guest.get("/api/me").json()["effect"] == "snow"                    # sign-in page
+        monkeypatch.setattr(accounts, "local_today", lambda: date(2026, 12, 21))
+        assert guest.get("/api/lists/decbaby").json()["effect"] == "snow"
