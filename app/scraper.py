@@ -206,8 +206,7 @@ def fetch(url: str) -> tuple[str, str]:
             if is_amazon_url(final):
                 raise BlockedError("Amazon showed a bot check (captcha).", final)
             if is_etsy_url(url):
-                raise BlockedError("Etsy blocked the request. Add an Etsy API key (see README) so the app can use "
-                                   "Etsy's official API, or enter the name and price by hand.", final)
+                raise BlockedError(f"Etsy blocked the request (HTTP {status}).", final)
             raise BlockedError(f"{store_name(url)} blocked the request (HTTP {status}).", final)
     if status >= 400:
         raise FetchError(f"{store_name(url)} returned HTTP {status}")
@@ -295,23 +294,30 @@ def link_preview(url: str, reserve: int = 0) -> Product | None:
 
     from curl_cffi import requests as creq
 
-    _preview_used[date.today().isoformat()] = _preview_used.get(date.today().isoformat(), 0) + 1
-    price_sel = ('meta[property="product:price:amount"], meta[property="og:price:amount"], '
-                 'meta[itemprop="price"], [itemprop="price"]')
-    params = {"url": url, "data.price.selector": price_sel, "data.price.attr": "content",
-              "data.currency.selector": 'meta[property="product:price:currency"], meta[itemprop="priceCurrency"]',
-              "data.currency.attr": "content"}
+    price_rules = {"data.price.selector": 'meta[property="product:price:amount"]', "data.price.attr": "content",
+                   "data.currency.selector": 'meta[property="product:price:currency"]', "data.currency.attr": "content"}
     endpoint, headers = "https://api.microlink.io/", {}
     if MICROLINK_API_KEY:
         endpoint, headers = "https://pro.microlink.io/", {"x-api-key": MICROLINK_API_KEY}
-    try:
-        r = creq.get(endpoint, params=params, headers=headers, timeout=TIMEOUT + 10)
-        body = r.json()
-    except Exception as e:
-        log.info("link preview failed for %s: %s", url, e)
-        return None
-    if r.status_code != 200 or body.get("status") != "success":
-        log.info("link preview for %s: %s %s", url, r.status_code, body.get("message") or body.get("code"))
+
+    def ask(extra: dict):
+        _preview_used[date.today().isoformat()] = _preview_used.get(date.today().isoformat(), 0) + 1
+        try:
+            r = creq.get(endpoint, params={"url": url, **extra}, headers=headers, timeout=TIMEOUT + 10)
+            body = r.json()
+        except Exception as e:
+            log.info("link preview failed for %s: %s", url, e)
+            return None
+        if r.status_code != 200 or body.get("status") != "success":
+            log.info("link preview for %s: HTTP %s code=%s message=%s data=%s", url, r.status_code,
+                     body.get("code"), body.get("message"), str(body.get("data"))[:300])
+            return None
+        return body
+
+    body = ask(price_rules)
+    if body is None and preview_budget_left() > reserve:
+        body = ask({})          # the price lookup was refused: a plain preview still gives name and photo
+    if body is None:
         return None
     d = body.get("data") or {}
     title = (d.get("title") or "").strip()

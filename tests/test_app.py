@@ -496,7 +496,7 @@ def test_blocked_site_without_key(monkeypatch):
     import time
     monkeypatch.setattr(time, "sleep", lambda s: None)
     url = "https://www.etsy.com/listing/1442569696/bride-to-be-iced-coffee-glass"
-    with pytest.raises(scraper.BlockedError, match="Etsy API key"):
+    with pytest.raises(scraper.BlockedError, match="Etsy blocked"):
         scraper.fetch(url)
     assert len(set(tried)) == len(scraper.FINGERPRINTS)          # tried every browser identity first
     it = service.add_item(url)
@@ -738,3 +738,20 @@ def test_link_preview_fallback(monkeypatch):
     assert scraper.link_preview(full) is not None
     monkeypatch.setattr(scraper, "PREVIEW_ENABLED", False)
     assert scraper.link_preview(full) is None
+
+
+def test_link_preview_retries_plain_when_rules_refused(monkeypatch):
+    import curl_cffi.requests as creq
+    seen = []
+    def get(url, params=None, headers=None, **k):
+        seen.append(dict(params))
+        if any(key.startswith("data.") for key in params):
+            return _MLResp(400, {"status": "fail", "code": "EINVALPARAMS", "message": "The request has been not processed."})
+        return _MLResp(200, {"status": "success", "data": {"title": "Twisty Glass Straw: Handmade Eco-Friendly Reusable Straw - Etsy",
+                                                          "image": {"url": "https://i.etsystatic.com/x/il_1080xN.jpg"}}})
+    monkeypatch.setattr(creq, "get", get)
+    monkeypatch.setattr(scraper, "_preview_used", {})
+    monkeypatch.setattr(scraper, "PREVIEW_ENABLED", True)
+    p = scraper.link_preview("https://www.etsy.com/listing/1510349756/handmade-twisty-glass-straw-eco-friendly?ref=share_ios_native_control")
+    assert len(seen) == 2 and "data.price.selector" in seen[0] and not any(k.startswith("data.") for k in seen[1])
+    assert p.name == "Twisty Glass Straw: Handmade Eco-Friendly Reusable Straw" and p.image.endswith("il_1080xN.jpg") and p.price is None
