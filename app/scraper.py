@@ -168,8 +168,19 @@ def _get(session, url: str):
     return r.status_code, r.text, str(r.url)
 
 
+# Sites known to turn away every automated visitor: don't waste time retrying, go straight to the fill-in box.
+ALWAYS_BLOCKED = {"etsy.com"}
+
+
+def _root_domain(url: str) -> str:
+    parts = store_name(url).split(".")
+    return ".".join(parts[-2:]) if len(parts) >= 2 else store_name(url)
+
+
 def fetch(url: str) -> tuple[str, str]:
     """Return (final_url, html). Uses browser TLS impersonation to get past basic bot checks."""
+    if _root_domain(url) in ALWAYS_BLOCKED:
+        raise BlockedError(f"{_root_domain(url).split('.')[0].title()} doesn't allow automatic reading.", url)
     import random
     import time
 
@@ -273,6 +284,7 @@ PREVIEW_ENABLED = os.environ.get("LINK_PREVIEW_FALLBACK", "true").lower() in ("1
 MICROLINK_API_KEY = os.environ.get("MICROLINK_API_KEY", "")
 PREVIEW_DAILY_LIMIT = int(os.environ.get("LINK_PREVIEW_DAILY_LIMIT", "20" if not MICROLINK_API_KEY else "400"))
 _preview_used: dict[str, int] = {}
+_preview_refused: set[str] = {"etsy.com"}   # sites the free preview service can't read (anti-bot protection)
 _BLOCK_TITLES = ("access denied", "just a moment", "pardon our interruption", "captcha", "are you a robot",
                  "attention required", "forbidden", "robot check", "page not found", "403")
 
@@ -289,6 +301,8 @@ def preview_budget_left() -> int:
 def link_preview(url: str, reserve: int = 0) -> Product | None:
     """Ask the link-preview service about a page we can't read ourselves. None if it can't help."""
     if not PREVIEW_ENABLED or preview_budget_left() <= reserve:
+        return None
+    if _root_domain(url) in _preview_refused and not MICROLINK_API_KEY:
         return None
     from datetime import date
 
@@ -311,11 +325,13 @@ def link_preview(url: str, reserve: int = 0) -> Product | None:
         if r.status_code != 200 or body.get("status") != "success":
             log.info("link preview for %s: HTTP %s code=%s message=%s data=%s", url, r.status_code,
                      body.get("code"), body.get("message"), str(body.get("data"))[:300])
+            if body.get("code") == "EPROXYNEEDED":
+                _preview_refused.add(_root_domain(url))   # protected site: retrying won't help
             return None
         return body
 
     body = ask(price_rules)
-    if body is None and preview_budget_left() > reserve:
+    if body is None and preview_budget_left() > reserve and _root_domain(url) not in _preview_refused:
         body = ask({})          # the price lookup was refused: a plain preview still gives name and photo
     if body is None:
         return None

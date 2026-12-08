@@ -496,9 +496,9 @@ def test_blocked_site_without_key(monkeypatch):
     import time
     monkeypatch.setattr(time, "sleep", lambda s: None)
     url = "https://www.etsy.com/listing/1442569696/bride-to-be-iced-coffee-glass"
-    with pytest.raises(scraper.BlockedError, match="Etsy blocked"):
+    with pytest.raises(scraper.BlockedError, match="Etsy doesn't allow"):
         scraper.fetch(url)
-    assert len(set(tried)) == len(scraper.FINGERPRINTS)          # tried every browser identity first
+    assert tried == []                                             # Etsy: no pointless retries
     it = service.add_item(url)
     assert it["name"] == "Bride To Be Iced Coffee Glass" and it["needs_details"] and "Etsy" in it["read_error"]
 
@@ -704,6 +704,7 @@ def test_link_preview_fallback(monkeypatch):
         return answers.get(params["url"], _MLResp(200, {"status": "fail", "message": "blocked"}))
     monkeypatch.setattr(creq, "get", get)
     monkeypatch.setattr(scraper, "_preview_used", {})
+    monkeypatch.setattr(scraper, "_preview_refused", set())
     monkeypatch.setattr(scraper, "PREVIEW_ENABLED", True)
     def blocked(url): raise scraper.BlockedError("www.etsy.com blocked the request (HTTP 403).", url)
     monkeypatch.setattr(scraper, "fetch", blocked)
@@ -751,7 +752,32 @@ def test_link_preview_retries_plain_when_rules_refused(monkeypatch):
                                                           "image": {"url": "https://i.etsystatic.com/x/il_1080xN.jpg"}}})
     monkeypatch.setattr(creq, "get", get)
     monkeypatch.setattr(scraper, "_preview_used", {})
+    monkeypatch.setattr(scraper, "_preview_refused", set())
     monkeypatch.setattr(scraper, "PREVIEW_ENABLED", True)
     p = scraper.link_preview("https://www.etsy.com/listing/1510349756/handmade-twisty-glass-straw-eco-friendly?ref=share_ios_native_control")
     assert len(seen) == 2 and "data.price.selector" in seen[0] and not any(k.startswith("data.") for k in seen[1])
     assert p.name == "Twisty Glass Straw: Handmade Eco-Friendly Reusable Straw" and p.image.endswith("il_1080xN.jpg") and p.price is None
+
+
+def test_protected_sites_skip_straight_to_fill_in(monkeypatch):
+    import curl_cffi.requests as creq
+    calls = []
+    def get(url, params=None, headers=None, **k):
+        calls.append(params["url"])
+        return _MLResp(400, {"status": "fail", "code": "EPROXYNEEDED", "message": "uses antibot protection"})
+    monkeypatch.setattr(creq, "get", get)
+    monkeypatch.setattr(scraper, "_preview_used", {})
+    monkeypatch.setattr(scraper, "_preview_refused", {"etsy.com"})
+    monkeypatch.setattr(scraper, "PREVIEW_ENABLED", True)
+    monkeypatch.setattr(scraper, "ETSY_API_KEY", "")
+    import time
+    t = time.time()
+    it = service.add_item("https://www.etsy.com/listing/1510349756/handmade-twisty-glass-straw-eco-friendly?ref=share_ios_native_control")
+    assert it["needs_details"] and it["name"] == "Handmade Twisty Glass Straw Eco Friendly"
+    assert calls == [] and time.time() - t < 1                     # no retries, no preview calls: instant
+    # another protected site: one preview attempt, then remembered for next time
+    def blocked(url): raise scraper.BlockedError("blocked", url)
+    monkeypatch.setattr(scraper, "fetch", blocked)
+    service.add_item("https://www.walmart.com/ip/cozy-blanket/123456789")
+    service.add_item("https://www.walmart.com/ip/other-thing/987654321")
+    assert len(calls) == 1

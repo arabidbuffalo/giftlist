@@ -113,15 +113,9 @@ lookups per day; the app keeps some for new links and uses the rest for price ch
 
 ## Etsy
 
-Etsy's website turns away automated visits (HTTP 403), so Etsy links need Etsy's official API:
-
-1. Sign in at https://www.etsy.com/developers/register and create an app (any name, e.g. "Family wishlist";
-   describe it as personal use for reading public listings).
-2. Under **Your Apps**, copy the **Keystring** and **Shared secret**.
-3. Add to the stack: `ETSY_API_KEY: "keystring:sharedsecret"` (the two values joined by a colon) and redeploy.
-
-New Etsy apps can show "Pending approval" for a while; until it's approved, Etsy items are added with a
-name from the link and you can type the price yourself.
+Etsy blocks all automated reading, including the free link-preview service, so Etsy links go straight to
+the "Fill in the details" box: the name comes from the link, you type the price and can add a photo.
+(If you ever get an Etsy API key, `ETSY_API_KEY: "keystring:sharedsecret"` makes Etsy automatic.)
 
 ## Known limits
 
