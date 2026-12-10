@@ -316,3 +316,5 @@ button.claim-btn:not(:disabled):hover { background: rgba(80,250,123,.12); }
   .views span { display: none; }   /* icons only on phones */
   .views button { padding: 5px 10px; font-size: .95rem; }
 }
+.share-link { word-break: break-all; text-align: center; padding: 12px; border: 2px dashed var(--d-purple);
+  border-radius: 12px; color: var(--d-cyan); user-select: all; margin: 0; }

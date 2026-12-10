@@ -299,6 +299,7 @@ function setHeader(onList) {
   if (me) $("#myListBtn").href = `/u/${me.username}`;
   $("#accountBtn").hidden = !me;
   $("#inviteBtn").hidden = !me || !onList;
+  $("#shareListBtn").hidden = !mine;
   $("#signInBtn").hidden = !!me || !onList;
 }
 
@@ -462,6 +463,23 @@ $("#editPhoto").addEventListener("change", async e => {
         form.image.value = item.image || ""; btn.textContent = "✓ Photo updated"; }
   catch (x) { alert(x.message); btn.textContent = "📷 Upload a photo"; }
   finally { btn.disabled = false; e.target.value = ""; }
+});
+
+// ---- share my list (view-only link, no account needed)
+const myListLink = () => `${location.origin}/u/${encodeURIComponent(state.me.username)}`;
+$("#shareListBtn").addEventListener("click", () => {
+  $("#shareLinkText").textContent = myListLink(); $("#shareStatus").hidden = true;
+  $("#shareNative").hidden = !navigator.share; $("#shareDlg").showModal();
+});
+$("#shareNative").addEventListener("click", async () => {
+  try { await navigator.share({ title: `${possessive(state.me.display_name)} Wishlist`, url: myListLink(),
+                                text: "Here's my wishlist!" }); } catch {}
+});
+$("#shareCopy").addEventListener("click", async () => {
+  const st = $("#shareStatus");
+  try { await navigator.clipboard.writeText(myListLink()); st.textContent = "Link copied."; }
+  catch { st.textContent = "Couldn't copy automatically. Press and hold the link above to copy it."; }
+  st.className = "status"; st.hidden = false;
 });
 
 // ---- "I'm getting this"

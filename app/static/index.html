@@ -16,6 +16,7 @@
       <a id="allLists" class="ghost btn" href="/" data-nav hidden>All lists</a>
       <button id="refreshAll" class="ghost admin-only" title="Check all prices now">↻ Prices</button>
       <a id="myListBtn" class="ghost btn" href="/" data-nav hidden>My list</a>
+      <button id="shareListBtn" class="ghost" hidden>Share</button>
       <button id="inviteBtn" class="ghost" hidden>People</button>
       <button id="accountBtn" class="ghost" hidden>Account</button>
       <a id="signInBtn" class="ghost btn" href="/" data-nav hidden>Sign in</a>
@@ -163,6 +164,21 @@
       <button value="save" id="saveBtn">Save</button>
     </div>
   </form>
+</dialog>
+
+<dialog id="shareDlg">
+  <div class="dlg-body">
+    <h2>Share your list</h2>
+    <p class="muted small">Anyone with this link can see your list, no account needed. People who are signed in
+      get connected to you when they open it.</p>
+    <p class="share-link" id="shareLinkText"></p>
+    <div class="row-btns">
+      <button type="button" id="shareNative">Share</button>
+      <button type="button" class="ghost" id="shareCopy">Copy link</button>
+    </div>
+    <p class="status" id="shareStatus" hidden></p>
+    <div class="dlg-actions"><button type="button" class="ghost" data-close>Done</button></div>
+  </div>
 </dialog>
 
 <dialog id="claimSignInDlg">
