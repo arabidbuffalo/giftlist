@@ -137,7 +137,8 @@ the "Fill in the details" box: the name comes from the link, you type the price 
 - **People**: you and your people see each other's lists. Add someone by email (connected right away if
   they have an account, otherwise you get an invite link; signing up with it connects you). Signed-in
   people who open your list link are connected automatically. Either person can remove the other;
-  opening the link again won't reconnect them. The admin sees everyone.
+  opening the link again won't reconnect them. The admin sees everyone, isn't connected by opening lists,
+  and can manage anyone's people from People on that person's list (pick an account or add by email).
 - **Guests** (not signed in) see no list of people on the front page; links to a list still work.
 - **Views**: Large pictures, Compact, or List (no pictures), next to Sort; remembered per browser.
 - **Purchased** items are hidden from everyone but the list's owner.

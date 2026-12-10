@@ -947,3 +947,38 @@ def test_existing_accounts_connected_to_their_inviter(tmp_path, monkeypatch):
     assert [p["username"] for p in db.people_of(2)] == ["boss", "mom"]
     assert [p["username"] for p in db.people_of(3)] == ["trey"]
     assert [p["username"] for p in db.people_of(4)] == ["boss"]
+
+
+def test_admin_manages_anyones_people(tmp_path, monkeypatch):
+    from fastapi.testclient import TestClient
+    from app import accounts
+    from app.main import app
+    monkeypatch.setattr(db, "DB_PATH", str(tmp_path / "admpeople.db"))
+    monkeypatch.setattr(accounts, "REQUIRE_INVITE", False)
+    with TestClient(app) as admin, TestClient(app) as mom, TestClient(app) as gf, TestClient(app) as bro, TestClient(app) as guest:
+        signup(admin, "boss"); signup(mom, "mom"); signup(gf, "gf"); signup(bro, "bro")
+        def names(c): return sorted(u["username"] for u in c.get("/api/users").json())
+        admin.get("/api/lists/mom")
+        assert names(mom) == []                                   # the admin opening a list doesn't connect them
+        r = admin.get("/api/people?list=mom").json()
+        assert r["owner"]["username"] == "mom" and r["people"] == []
+        assert {u["username"] for u in r["others"]} == {"boss", "gf", "bro"}
+        # connect Mom and the girlfriend from the admin's screen
+        assert admin.post("/api/people", json={"username": "gf", "list": "mom"}).json()["added"][0]["username"] == "gf"
+        assert names(mom) == ["gf"] and names(gf) == ["mom"]
+        assert "gf" not in {u["username"] for u in admin.get("/api/people?list=mom").json()["others"]}
+        # invite made for Mom connects the new person to Mom
+        inv = admin.post("/api/people", json={"email": "aunt@x.io", "list": "mom"}).json()["invite"]
+        guest.post("/api/signup", json={"username": "aunt", "password": "secret1", "invite": inv["code"]})
+        assert "aunt" in names(mom)
+        code = admin.post("/api/invites?list=mom").json()["code"]
+        assert any(i["code"] == code for i in admin.get("/api/people?list=mom").json()["invites"])
+        assert admin.delete(f"/api/invites/{code}?list=mom").status_code == 200
+        # remove for her
+        assert admin.delete("/api/people/gf?list=mom").status_code == 200 and names(mom) == ["aunt"]
+        # nobody else can do this
+        assert mom.get("/api/people?list=gf").status_code == 403
+        assert mom.post("/api/people", json={"username": "bro"}).status_code == 403
+        assert mom.post("/api/people", json={"username": "bro", "list": "gf"}).status_code == 403
+        assert bro.delete("/api/people/aunt?list=mom").status_code == 403
+        assert "others" not in mom.get("/api/people").json()

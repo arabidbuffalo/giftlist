@@ -612,14 +612,24 @@ $("#resetRequests").addEventListener("click", async e => {
   }
 });
 
-// people: add by email, invite links, remove
+// people: add by email, invite links, remove. The admin manages whoever's list is on screen.
+const peopleFor = () => state.me?.is_admin && state.owner && !state.isOwner ? state.owner.username : null;
+const forQ = () => peopleFor() ? `?list=${encodeURIComponent(peopleFor())}` : "";
 async function openInvites() {
   $("#newInvite").hidden = true; $("#inviteStatus").hidden = true; $("#addPersonForm").reset();
   $("#makeInvite").hidden = !state.signup.open;
   $("#inviteDlg").showModal(); await loadInvites();
 }
 async function loadInvites() {
-  const r = await api("/api/people");
+  const r = await api(`/api/people${forQ()}`), other = peopleFor();
+  $("#peopleTitle").textContent = other ? `${possessive(r.owner.display_name)} people` : "People";
+  $("#peopleIntro").textContent = other
+    ? `As the admin you can choose who ${r.owner.display_name} and their people see. Pick an account, or add someone by email.`
+    : "You and your people see each other's lists. Add someone by email: if they already have an account you're connected right away, otherwise you'll get an invite link to send them.";
+  $("#peopleHeading").textContent = other ? `${possessive(r.owner.display_name)} people` : "Your people";
+  const af = $("#adminAddForm"); af.hidden = !r.others || !r.others.length;
+  if (r.others) af.username.innerHTML = `<option value="">Add an existing account…</option>` +
+    r.others.map(u => `<option value="${esc(u.username)}">${esc(u.display_name)} (${esc(u.username)})</option>`).join("");
   $("#peopleList").innerHTML = r.people.length
     ? r.people.map(p => `<li><a href="/u/${encodeURIComponent(p.username)}" data-nav>${esc(p.display_name)}</a>
         <span class="muted small">${p.items} ${p.items === 1 ? "idea" : "ideas"}</span>
@@ -633,7 +643,8 @@ async function loadInvites() {
 const inviteLink = code => `${location.origin}/join?code=${encodeURIComponent(code)}`;
 function showInvite(inv, email) {
   state.lastInvite = inv.code;
-  $("#newInviteFor").textContent = email ? `${email} doesn't have an account yet. Send them this invite:` : "Send this invite:";
+  const forWho = peopleFor() ? ` It connects them to ${state.owner.display_name}.` : "";
+  $("#newInviteFor").textContent = (email ? `${email} doesn't have an account yet. Send them this invite.` : "Send this invite.") + forWho;
   $("#inviteCode").textContent = inv.code; $("#inviteLinkText").textContent = inviteLink(inv.code);
   $("#newInvite").hidden = false; $("#shareInvite").hidden = !navigator.share;
 }
@@ -643,7 +654,7 @@ $("#addPersonForm").addEventListener("submit", async e => {
   e.preventDefault(); const f = e.target, st = $("#inviteStatus"), email = f.email.value.trim();
   st.hidden = true; $("#newInvite").hidden = true;
   try {
-    const r = await api("/api/people", { method: "POST", body: { email } });
+    const r = await api("/api/people", { method: "POST", body: { email, list: peopleFor() } });
     if (r.added) { st.className = "status"; st.textContent = `✓ Connected with ${r.added.map(p => p.display_name).join(", ")}.`; st.hidden = false; }
     else showInvite(r.invite, email);
     f.reset(); await loadInvites();
@@ -651,7 +662,7 @@ $("#addPersonForm").addEventListener("submit", async e => {
 });
 $("#makeInvite").addEventListener("click", async e => {
   e.preventDefault(); const st = $("#inviteStatus"); st.hidden = true;
-  try { showInvite(await api("/api/invites", { method: "POST" })); await loadInvites(); }
+  try { showInvite(await api(`/api/invites${forQ()}`, { method: "POST" })); await loadInvites(); }
   catch (x) { st.className = "status error"; st.textContent = x.message; st.hidden = false; }
 });
 $("#shareInvite").addEventListener("click", async () => {
@@ -670,15 +681,25 @@ $("#copyInvite").addEventListener("click", async () => {
 $("#inviteList").addEventListener("click", async e => {
   const code = e.target.dataset?.cancel;
   if (!code) return;
-  await api(`/api/invites/${encodeURIComponent(code)}`, { method: "DELETE" });
+  await api(`/api/invites/${encodeURIComponent(code)}${forQ()}`, { method: "DELETE" });
   if (code === state.lastInvite) $("#newInvite").hidden = true;
   loadInvites();
+});
+$("#adminAddForm").addEventListener("submit", async e => {
+  e.preventDefault(); const u = e.target.username.value, st = $("#inviteStatus");
+  if (!u) return;
+  try {
+    const r = await api("/api/people", { method: "POST", body: { username: u, list: peopleFor() } });
+    st.className = "status"; st.textContent = `✓ Connected with ${r.added[0].display_name}.`; st.hidden = false;
+    await loadInvites();
+  } catch (x) { st.className = "status error"; st.textContent = x.message; st.hidden = false; }
 });
 $("#peopleList").addEventListener("click", async e => {
   const u = e.target.dataset?.remove;
   if (u) {
-    if (!confirm(`Remove ${e.target.dataset.name}? You'll stop seeing each other's lists. You can add them again later.`)) return;
-    await api(`/api/people/${encodeURIComponent(u)}`, { method: "DELETE" });
+    const who = peopleFor() ? `${state.owner.display_name} and ${e.target.dataset.name}` : `You and ${e.target.dataset.name}`;
+    if (!confirm(`Remove ${e.target.dataset.name}? ${who} will stop seeing each other's lists. They can be added again later.`)) return;
+    await api(`/api/people/${encodeURIComponent(u)}${forQ()}`, { method: "DELETE" });
     return loadInvites();
   }
   if (e.target.closest("a[data-nav]")) $("#inviteDlg").close();

@@ -251,11 +251,15 @@
 
 <dialog id="inviteDlg">
   <div class="dlg-body">
-    <h2>People</h2>
-    <p class="muted small">You and your people see each other's lists. Add someone by email: if they already
+    <h2 id="peopleTitle">People</h2>
+    <p class="muted small" id="peopleIntro">You and your people see each other's lists. Add someone by email: if they already
       have an account you're connected right away, otherwise you'll get an invite link to send them.</p>
     <form id="addPersonForm" class="add-person">
       <input name="email" type="email" placeholder="Their email address" autocomplete="off" autocapitalize="none" required>
+      <button>Add</button>
+    </form>
+    <form id="adminAddForm" class="add-person" hidden>
+      <select name="username" aria-label="Pick an account"></select>
       <button>Add</button>
     </form>
     <div id="newInvite" hidden>

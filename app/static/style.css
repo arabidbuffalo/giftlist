@@ -318,3 +318,4 @@ button.claim-btn:not(:disabled):hover { background: rgba(80,250,123,.12); }
 }
 .share-link { word-break: break-all; text-align: center; padding: 12px; border: 2px dashed var(--d-purple);
   border-radius: 12px; color: var(--d-cyan); user-select: all; margin: 0; }
+#inviteDlg form.add-person select { flex: 1; }

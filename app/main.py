@@ -170,8 +170,8 @@ def my_invites(request: Request):
 
 
 @app.post("/api/invites")
-def new_invite(request: Request):
-    user = require_user(request)
+def new_invite(request: Request, list: str | None = None):
+    user = list_owner_for(require_user(request), list)
     try:
         return accounts.create_invite(user)
     except accounts.AccountError as e:
@@ -179,8 +179,8 @@ def new_invite(request: Request):
 
 
 @app.delete("/api/invites/{code}")
-def cancel_invite(code: str, request: Request):
-    if not accounts.cancel_invite(require_user(request), code):
+def cancel_invite(code: str, request: Request, list: str | None = None):
+    if not accounts.cancel_invite(list_owner_for(require_user(request), list), code):
         raise HTTPException(404, "That invite isn't yours or was already used.")
     return {"ok": True}
 
@@ -280,7 +280,9 @@ def users(request: Request):
 
 
 class AddPerson(BaseModel):
-    email: str
+    email: str = ""
+    username: str = ""          # admin: pick an existing account
+    list: str | None = None     # admin: manage this person's people
 
 
 class AcceptInvite(BaseModel):
@@ -288,17 +290,31 @@ class AcceptInvite(BaseModel):
 
 
 @app.get("/api/people")
-def people(request: Request):
-    user = require_user(request)
-    return {"people": db.people_of(user["id"]),
-            "invites": [i for i in accounts.list_invites(user) if not i["used_at"]]}
+def people(request: Request, list: str | None = None):
+    viewer = require_user(request)
+    user = list_owner_for(viewer, list)            # yours, or (admin) anyone's
+    out = {"people": db.people_of(user["id"]), "owner": accounts.public_person(user),
+           "invites": [i for i in accounts.list_invites(user) if not i["used_at"]]}
+    if viewer["is_admin"]:                         # the admin can connect any two accounts
+        taken = {p["username"] for p in out["people"]} | {user["username"]}
+        out["others"] = [u for u in db.list_users() if u["username"] not in taken]
+    return out
 
 
 @app.post("/api/people")
 def add_person(body: AddPerson, request: Request):
-    user = require_user(request)
+    viewer = require_user(request)
+    user = list_owner_for(viewer, body.list)
+    if body.username:
+        if not viewer["is_admin"]:
+            raise HTTPException(403, "Add people by email.")
+        other = db.user_by_name(body.username)
+        if not other or other["id"] == user["id"]:
+            raise HTTPException(404, "There's no account with that name.")
+        db.connect(user["id"], other["id"])
+        return {"added": [accounts.public_person(other)]}
     key = "people:" + _client(request)
-    if accounts.too_many_attempts(key):
+    if accounts.too_many_attempts(key) and not viewer["is_admin"]:
         raise HTTPException(429, "Too many tries. Wait a few minutes.")
     accounts.record_failure(key)   # counts every lookup, so emails can't be checked in bulk
     try:
@@ -308,8 +324,8 @@ def add_person(body: AddPerson, request: Request):
 
 
 @app.delete("/api/people/{username}")
-def remove_person(username: str, request: Request):
-    user = require_user(request)
+def remove_person(username: str, request: Request, list: str | None = None):
+    user = list_owner_for(require_user(request), list)
     other = db.user_by_name(username)
     if not other or not db.disconnect(user["id"], other["id"]):
         raise HTTPException(404, "You're not connected to them.")
@@ -345,9 +361,10 @@ def get_list(username: str, request: Request):
     viewer = current_user(request)
     is_owner = bool(viewer and viewer["id"] == owner["id"])
     just_connected = False
-    if viewer and not is_owner and not viewer.get("must_change_password") \
+    if viewer and not is_owner and not viewer["is_admin"] and not viewer.get("must_change_password") \
             and not db.connected(viewer["id"], owner["id"]) and not db.removed_between(viewer["id"], owner["id"]):
         just_connected = db.connect(viewer["id"], owner["id"])   # opened their link: you now see each other
+        # (not for the admin, who opens lists to manage them and already sees everyone)
     can_edit = is_owner or bool(viewer and viewer["is_admin"] and not viewer.get("must_change_password"))
     items = db.all_items(owner["id"])
     if not can_edit:

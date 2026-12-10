@@ -189,8 +189,10 @@ def create_account(username: str, display_name: str, password: str,
     state = signup_state()
     if not state["open"]:
         raise AccountError("New accounts are turned off on this site.")
-    code = normalize_code(invite) if state["invite_required"] else None
-    if state["invite_required"] and not db.invite_valid(code):
+    code = normalize_code(invite) if invite else None
+    if code and not db.invite_valid(code):
+        code = None if not state["invite_required"] else code   # optional codes: a bad one is just ignored
+    if state["invite_required"] and not (code and db.invite_valid(code)):
         raise AccountError("You need a valid invite code to sign up. Ask someone with an account to send you one.")
     username = clean_username(username)
     if not USERNAME_RE.match(username):
