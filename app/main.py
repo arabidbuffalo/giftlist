@@ -13,7 +13,7 @@ from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
-from . import accounts, amazon_import, db, mailer, service
+from . import accounts, amazon_import, db, exchange, mailer, scraper, service
 
 logging.basicConfig(level=os.environ.get("LOG_LEVEL", "INFO"), format="%(asctime)s %(levelname)s %(name)s: %(message)s")
 log = logging.getLogger("giftlist")
@@ -290,7 +290,8 @@ class GroupName(BaseModel):
 
 
 class GroupInvite(BaseModel):
-    email: str
+    email: str = ""
+    username: str = ""      # admin: add an existing account
 
 
 class GroupCode(BaseModel):
@@ -338,6 +339,8 @@ def delete_group(gid: int, request: Request):
 @app.post("/api/groups/{gid}/invite")
 def invite_to_group(gid: int, body: GroupInvite, request: Request):
     user = require_user(request)
+    if body.username:
+        return _group_call(accounts.admin_add_to_group, user, gid, body.username)
     key = "people:" + _client(request)
     if accounts.too_many_attempts(key) and not user["is_admin"]:
         raise HTTPException(429, "Too many tries. Wait a few minutes.")
@@ -383,6 +386,140 @@ def group_link_info(code: str, request: Request):
         accounts.record_failure(key)
         return {"valid": False}
     return {"valid": True, "name": g["name"], "members": len(db.group_members(g["id"]))}
+
+
+# ---------------------------------------------------------------- white elephant
+
+def _game(fn, *args, **kw):
+    try:
+        return fn(*args, **kw)
+    except exchange.GameError as e:
+        raise HTTPException(400, str(e))
+    except (TypeError, ValueError):
+        raise HTTPException(400, "Something in that wasn't filled in right.")
+
+
+class GameMove(BaseModel):
+    gift_id: int | None = None
+    title: str = ""
+    as_user: int | None = None      # whose move the screen showed (stops double taps acting twice)
+
+
+class GiftIn(BaseModel):
+    title: str = ""
+    teaser: str = ""
+    url: str = ""
+    image: str = ""
+    price: float | None = None
+
+
+class Playing(BaseModel):
+    username: str | None = None
+    playing: bool = True
+
+
+class LinkIn(BaseModel):
+    url: str
+
+
+@app.get("/api/exchanges")
+def my_exchanges(request: Request):
+    return exchange.active_for(require_user(request))
+
+
+@app.get("/api/groups/{gid}/exchanges")
+def group_exchanges(gid: int, request: Request):
+    user = require_user(request)
+    _group_call(accounts.group_view, user, gid)        # must be able to see the group
+    return exchange.list_for_group(user, gid)
+
+
+@app.post("/api/groups/{gid}/exchanges")
+def new_exchange(gid: int, body: dict, request: Request):
+    user = require_user(request)
+    eid = _game(exchange.create, user, gid, body)
+    return exchange.view(user, eid)
+
+
+@app.get("/api/exchanges/{eid}")
+def get_exchange(eid: int, request: Request):
+    return _game(exchange.view, require_user(request), eid)
+
+
+@app.patch("/api/exchanges/{eid}")
+def edit_exchange(eid: int, body: dict, request: Request):
+    user = require_user(request)
+    _game(exchange.update, user, eid, body)
+    return exchange.view(user, eid)
+
+
+@app.delete("/api/exchanges/{eid}")
+def delete_exchange(eid: int, request: Request):
+    _game(exchange.delete, require_user(request), eid)
+    return {"ok": True}
+
+
+@app.post("/api/exchanges/{eid}/players")
+def exchange_players(eid: int, body: Playing, request: Request):
+    user = require_user(request)
+    _game(exchange.set_playing, user, eid, body.username, body.playing)
+    return exchange.view(user, eid)
+
+
+@app.put("/api/exchanges/{eid}/gift")
+def exchange_gift(eid: int, body: GiftIn, request: Request):
+    user = require_user(request)
+    _game(exchange.save_gift, user, eid, body.model_dump())
+    return exchange.view(user, eid)
+
+
+@app.delete("/api/exchanges/{eid}/gift")
+def exchange_gift_remove(eid: int, request: Request):
+    user = require_user(request)
+    _game(exchange.remove_gift, user, eid)
+    return exchange.view(user, eid)
+
+
+@app.post("/api/exchanges/lookup")
+def exchange_lookup(body: LinkIn, request: Request):
+    """Fill in a gift from a product link (name, picture, price). Empty fields if the site can't be read."""
+    require_user(request)
+    url = body.url.strip()
+    if not url.startswith("http"):
+        url = "https://" + url
+    url = scraper.unwrap_redirect(url)
+    try:
+        p = scraper.scrape(url)
+        return {"url": url, "title": scraper.display_name(p) or "", "image": p.image, "price": p.price}
+    except Exception:
+        pv = scraper.link_preview(url)
+        return {"url": url, "title": (pv and pv.name) or scraper.name_from_url(url) or "",
+                "image": pv and pv.image, "price": pv and pv.price}
+
+
+@app.post("/api/exchanges/{eid}/{action}")
+def exchange_action(eid: int, action: str, request: Request, body: GameMove | None = None):
+    user = require_user(request)
+    body = body or GameMove()
+    if action == "start":
+        _game(exchange.start, user, eid)
+    elif action == "open":
+        _game(exchange.open_gift, user, eid, body.gift_id, body.title, body.as_user)
+    elif action == "steal":
+        if not body.gift_id:
+            raise HTTPException(400, "Pick a gift.")
+        _game(exchange.steal, user, eid, body.gift_id, body.as_user)
+    elif action == "keep":
+        _game(exchange.keep, user, eid, body.as_user)
+    elif action == "undo":
+        _game(exchange.undo, user, eid)
+    elif action == "name":
+        if not body.gift_id:
+            raise HTTPException(400, "Pick a gift.")
+        _game(exchange.rename_gift, user, eid, body.gift_id, body.title)
+    else:
+        raise HTTPException(404, "Not found")
+    return exchange.view(user, eid)
 
 
 class AddPerson(BaseModel):
@@ -687,5 +824,6 @@ app.mount("/static", StaticFiles(directory=os.path.join(HERE, "static")), name="
 @app.get("/u/{username}")
 @app.get("/reset")
 @app.get("/join")
-def index(username: str | None = None):
+@app.get("/x/{eid}")
+def index(username: str | None = None, eid: str | None = None):
     return FileResponse(os.path.join(HERE, "static", "index.html"), headers={"Cache-Control": "no-cache"})

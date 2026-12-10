@@ -18,6 +18,7 @@
       <a id="myListBtn" class="ghost btn" href="/" data-nav hidden>My list</a>
       <button id="shareListBtn" class="ghost" hidden>Share</button>
       <button id="inviteBtn" class="ghost" hidden>People</button>
+      <button id="groupsBtn" class="ghost" hidden>Groups</button>
       <button id="accountBtn" class="ghost" hidden>Account</button>
       <a id="signInBtn" class="ghost btn" href="/" data-nav hidden>Sign in</a>
     </div>
@@ -101,6 +102,19 @@
       <button type="button" class="ghost" id="inviteBtn2">People</button>
     </div>
   </section>
+  <section class="panel" id="exchangesPanel" hidden>
+    <h2>🎁 Gift exchanges</h2>
+    <ul class="directory" id="homeExchanges"></ul>
+  </section>
+  <section class="panel" id="groupsPanel" hidden>
+    <h2>Your groups</h2>
+    <p class="muted small">Everyone in a group sees everyone else's list. Groups can also play white elephant.</p>
+    <ul class="directory" id="homeGroups"></ul>
+    <form class="add-person new-group" id="homeNewGroup">
+      <input name="name" placeholder="New group, e.g. Trey's family" maxlength="60" required>
+      <button>Create</button>
+    </form>
+  </section>
   <section class="panel">
     <h2>Looking for a list?</h2>
     <p class="muted small" id="browseHint">Pick someone's wishlist.</p>
@@ -108,6 +122,51 @@
       Sign in to see your family's lists.</p>
     <ul id="directory" class="directory"></ul>
   </section>
+</main>
+
+<main id="exchangeView" hidden>
+  <section class="panel ex-head">
+    <a href="/" data-nav class="small link">← Home</a>
+    <h2 id="exName"></h2>
+    <p class="muted small" id="exMeta"></p>
+    <p class="small" id="exRules"></p>
+  </section>
+  <section class="panel notice ex-turn" id="exTurn" hidden></section>
+  <p class="status error" id="exError" hidden></p>
+  <section class="panel" id="exSetup" hidden>
+    <h2>Who's playing</h2>
+    <ul class="invite-list" id="exPlayers"></ul>
+    <div class="row-btns" id="exJoinRow">
+      <button type="button" id="exJoin">I'm in</button>
+      <button type="button" class="ghost" id="exLeave">Count me out</button>
+    </div>
+    <div id="exMyGift" hidden></div>
+    <form id="exAddPlayer" class="add-person" hidden>
+      <select name="username" aria-label="Add a player"></select>
+      <button>Add player</button>
+    </form>
+    <div class="row-btns" id="exHostRow" hidden>
+      <button type="button" id="exStart">Start the game</button>
+      <button type="button" class="ghost" id="exEdit">Settings</button>
+    </div>
+  </section>
+  <section class="panel" id="exPlay" hidden>
+    <h2 id="exGiftsHead">Gifts</h2>
+    <div class="ex-gifts" id="exGifts"></div>
+    <div class="row-btns" id="exPlayBtns"></div>
+  </section>
+  <section class="panel" id="exOrderPanel" hidden>
+    <h2>Turn order</h2>
+    <ol class="ex-order" id="exOrder"></ol>
+  </section>
+  <section class="panel" id="exLogPanel" hidden>
+    <h2>What's happened</h2>
+    <ul class="ex-log" id="exLog"></ul>
+  </section>
+  <div class="row-btns ex-host-tools" id="exHostTools" hidden>
+    <button type="button" class="ghost" id="exUndo">Undo last move</button>
+    <button type="button" class="ghost danger" id="exDelete">Delete game</button>
+  </div>
 </main>
 
 <main id="resetView" hidden>
@@ -167,6 +226,68 @@
   </form>
 </dialog>
 
+<dialog id="groupsDlg">
+  <div class="dlg-body">
+    <h2>Groups</h2>
+    <p class="muted small">Everyone in a group sees everyone else's list. You can be in as many as you like.</p>
+    <ul class="directory" id="groupList"></ul>
+    <form id="newGroupForm" class="add-person new-group">
+      <input name="name" placeholder="New group, e.g. Trey's family" maxlength="60" required>
+      <button>Create</button>
+    </form>
+    <div class="dlg-actions"><button type="button" class="ghost" data-close>Done</button></div>
+  </div>
+</dialog>
+
+<dialog id="exNewDlg">
+  <form method="dialog" id="exNewForm" class="stack">
+    <h2 id="exNewTitle">Start a white elephant</h2>
+    <label>Name <input name="name" maxlength="60" value="White elephant" required></label>
+    <fieldset class="mode-pick">
+      <legend class="small muted">How are you playing?</legend>
+      <label class="mode-opt"><input type="radio" name="mode" value="room" checked>
+        <span><b>Together in person</b><br><span class="muted small">Real wrapped gifts. The app keeps turns, steals and who has what.</span></span></label>
+      <label class="mode-opt"><input type="radio" name="mode" value="online">
+        <span><b>Online</b><br><span class="muted small">Everyone adds a gift here. Gifts stay hidden until opened.</span></span></label>
+    </fieldset>
+    <div class="ex-row">
+      <label>Price limit ($) <input name="price_limit" type="number" min="0" step="1" inputmode="numeric" placeholder="None"></label>
+      <label>Steals before a gift locks
+        <select name="max_steals"><option value="2">2</option><option value="3" selected>3</option>
+          <option value="4">4</option><option value="0">No limit</option></select></label>
+    </div>
+    <label class="check"><input type="checkbox" name="final_swap" checked> The first player gets one last swap at the end</label>
+    <p class="status error" hidden></p>
+    <div class="dlg-actions">
+      <button type="button" class="ghost" data-close>Cancel</button>
+      <button id="exNewSave">Create</button>
+    </div>
+  </form>
+</dialog>
+
+<dialog id="exGiftDlg">
+  <form method="dialog" id="exGiftForm" class="stack">
+    <h2>Your gift</h2>
+    <p class="muted small">Nobody sees this until someone opens it. Who brought it is shown when the game ends.</p>
+    <div class="add-person">
+      <input name="url" placeholder="Paste a product link (optional)" autocomplete="off" autocapitalize="none">
+      <button type="button" class="ghost" id="exGiftFetch">Fill in</button>
+    </div>
+    <label>What is it? <input name="title" maxlength="120" required></label>
+    <label>Hint on the wrapping <span class="muted small">(everyone sees this)</span>
+      <input name="teaser" maxlength="140" placeholder="e.g. Good for cold nights"></label>
+    <label>Picture link <span class="muted small">(optional)</span> <input name="image" autocomplete="off" autocapitalize="none"></label>
+    <input type="hidden" name="price">
+    <img id="exGiftPreview" class="gift-preview" alt="" hidden>
+    <p class="status" hidden></p>
+    <div class="dlg-actions">
+      <button type="button" class="ghost danger" id="exGiftRemove" hidden>Take back</button>
+      <button type="button" class="ghost" data-close>Cancel</button>
+      <button id="exGiftSave">Save gift</button>
+    </div>
+  </form>
+</dialog>
+
 <dialog id="groupDlg">
   <div class="dlg-body">
     <h2 id="groupName"></h2>
@@ -187,8 +308,15 @@
       <button type="button" class="ghost" id="groupCopy">Copy link</button>
     </div>
     <p class="status" id="groupStatus" hidden></p>
+    <form id="groupAdminAdd" class="add-person" hidden>
+      <select name="username" aria-label="Add an account"></select>
+      <button>Add</button>
+    </form>
     <h3 class="small">Members</h3>
     <ul class="invite-list" id="groupMembers"></ul>
+    <h3 class="small">🎁 Gift exchanges</h3>
+    <ul class="invite-list" id="groupExchanges"></ul>
+    <button type="button" class="ghost" id="groupNewExchange">Start a white elephant</button>
     <div class="dlg-actions wrap">
       <button type="button" class="ghost" id="groupRename" hidden>Rename</button>
       <button type="button" class="ghost" id="groupReset" hidden>New link</button>
@@ -310,15 +438,6 @@
     <ul class="invite-list" id="peopleList"></ul>
     <h3 class="small" id="invitesHeading" hidden>Waiting to join</h3>
     <ul class="invite-list" id="inviteList"></ul>
-    <div id="groupsSection">
-      <h3 class="small">Groups</h3>
-      <p class="muted small">Everyone in a group sees everyone else in it. You can be in as many as you like.</p>
-      <ul class="invite-list" id="groupList"></ul>
-      <form id="newGroupForm" class="add-person">
-        <input name="name" placeholder="New group name, e.g. Trey's family" maxlength="60" required>
-        <button>Create</button>
-      </form>
-    </div>
     <div class="dlg-actions"><button type="button" class="ghost" data-close>Done</button></div>
   </div>
 </dialog>

@@ -955,6 +955,7 @@ def test_admin_manages_anyones_people(tmp_path, monkeypatch):
     from app.main import app
     monkeypatch.setattr(db, "DB_PATH", str(tmp_path / "admpeople.db"))
     monkeypatch.setattr(accounts, "REQUIRE_INVITE", False)
+    accounts._fails.clear()
     with TestClient(app) as admin, TestClient(app) as mom, TestClient(app) as gf, TestClient(app) as bro, TestClient(app) as guest:
         signup(admin, "boss"); signup(mom, "mom"); signup(gf, "gf"); signup(bro, "bro")
         def names(c): return sorted(u["username"] for u in c.get("/api/users").json())
@@ -1043,3 +1044,102 @@ def test_groups(tmp_path, monkeypatch):
         assert sam.delete(f"/api/groups/{g2['id']}").status_code == 200
         assert "sam" in names(trey) and via(trey)["sam"] == ["people"]       # still connected directly
         assert sam.get(f"/api/groups/{g2['id']}").status_code == 400
+
+
+def _game_setup(tmp_path, monkeypatch, dbname):
+    from app import accounts
+    monkeypatch.setattr(db, "DB_PATH", str(tmp_path / dbname))
+    monkeypatch.setattr(accounts, "REQUIRE_INVITE", False)
+
+
+def test_white_elephant_in_person(tmp_path, monkeypatch):
+    from fastapi.testclient import TestClient
+    from app.main import app
+    _game_setup(tmp_path, monkeypatch, "we1.db")
+    with TestClient(app) as a, TestClient(app) as b, TestClient(app) as c, TestClient(app) as out:
+        ua, ub, uc = signup(a, "ann"), signup(b, "ben"), signup(c, "cat")
+        signup(out, "zed")
+        g = a.post("/api/groups", json={"name": "Fam"}).json()
+        b.post("/api/groups/join", json={"code": g["code"]}); c.post("/api/groups/join", json={"code": g["code"]})
+        x = a.post(f"/api/groups/{g['id']}/exchanges", json={"name": "Xmas", "mode": "room", "price_limit": 25,
+                                                           "max_steals": 2, "final_swap": True}).json()
+        eid = x["id"]
+        assert x["joined"] and x["is_host"] and x["price_limit"] == 25
+        assert out.get(f"/api/exchanges/{eid}").status_code == 400             # not in the group
+        assert b.post(f"/api/exchanges/{eid}/start").status_code == 400         # only the host starts
+        b.post(f"/api/exchanges/{eid}/players", json={"playing": True})
+        a.post(f"/api/exchanges/{eid}/players", json={"username": "cat", "playing": True})   # host adds Cat
+        x = a.post(f"/api/exchanges/{eid}/start").json()
+        assert x["status"] == "playing" and len(x["order"]) == 3
+        ids = {p["name"]: p["id"] for p in x["order"]}
+        cl = {ids["Ann"]: a, ids["Ben"]: b, ids["Cat"]: c}
+        o = [p["id"] for p in x["order"]]
+        p1, p2, p3 = (cl[i] for i in o)
+        assert p2.post(f"/api/exchanges/{eid}/open", json={}).status_code == 400   # not your turn
+        x = p1.post(f"/api/exchanges/{eid}/open", json={"title": "Socks"}).json()
+        assert x["actor"]["id"] == o[1] and x["gifts"][0]["title"] == "Socks"
+        socks = x["gifts"][0]["id"]
+        x = p2.post(f"/api/exchanges/{eid}/steal", json={"gift_id": socks}).json()   # steal: p1 moves again
+        assert x["actor"]["id"] == o[0] and x["blocked_gift"] == socks
+        assert p1.post(f"/api/exchanges/{eid}/steal", json={"gift_id": socks}).status_code == 400   # no steal-back
+        x = p1.post(f"/api/exchanges/{eid}/open", json={}).json()             # opened, name it later
+        assert x["actor"]["id"] == o[2] and x["turn"] == 2
+        mug = next(gg for gg in x["gifts"] if gg["id"] != socks)["id"]
+        assert p1.post(f"/api/exchanges/{eid}/name", json={"gift_id": mug, "title": "Mug"}).status_code == 200
+        x = p3.post(f"/api/exchanges/{eid}/steal", json={"gift_id": socks}).json()   # 2nd steal: locked
+        assert next(gg for gg in x["gifts"] if gg["id"] == socks)["locked"]
+        assert x["actor"]["id"] == o[1]
+        x = p2.post(f"/api/exchanges/{eid}/open", json={"title": "Candle"}).json()
+        assert x["status"] == "final" and x["actor"]["id"] == o[0]
+        assert p1.post(f"/api/exchanges/{eid}/steal", json={"gift_id": socks}).status_code == 400   # locked
+        x = a.post(f"/api/exchanges/{eid}/undo").json()                        # host undoes the last open
+        assert x["status"] == "playing" and len(x["gifts"]) == 2
+        x = p2.post(f"/api/exchanges/{eid}/open", json={"title": "Candle"}).json()
+        candle = next(gg for gg in x["gifts"] if gg["title"] == "Candle")["id"]
+        x = p1.post(f"/api/exchanges/{eid}/steal", json={"gift_id": candle}).json()   # final swap
+        assert x["status"] == "done"
+        held = {gg["title"]: gg["holder"]["id"] for gg in x["gifts"]}
+        assert held == {"Candle": o[0], "Mug": o[1], "Socks": o[2]}
+        assert any(e["id"] == eid for e in b.get("/api/exchanges").json())
+
+
+def test_white_elephant_online(tmp_path, monkeypatch):
+    from fastapi.testclient import TestClient
+    from app.main import app
+    _game_setup(tmp_path, monkeypatch, "we2.db")
+    with TestClient(app) as a, TestClient(app) as b:
+        ua, ub = signup(a, "ann"), signup(b, "ben")
+        g = a.post("/api/groups", json={"name": "Fam"}).json()
+        b.post("/api/groups/join", json={"code": g["code"]})
+        eid = a.post(f"/api/groups/{g['id']}/exchanges", json={"mode": "online", "final_swap": False}).json()["id"]
+        a.put(f"/api/exchanges/{eid}/gift", json={"title": "Lego set", "teaser": "Something to build", "price": 20})
+        b.post(f"/api/exchanges/{eid}/players", json={"playing": True})
+        assert "Still waiting on a gift from" in a.post(f"/api/exchanges/{eid}/start").json()["detail"]
+        b.put(f"/api/exchanges/{eid}/gift", json={"title": "Puzzle", "teaser": "1000 pieces of fun"})   # adding a gift joins
+        assert [gg["title"] for gg in b.get(f"/api/exchanges/{eid}").json()["gifts"]] == ["Puzzle"]   # can't see Ann's
+        x = a.post(f"/api/exchanges/{eid}/start").json()
+        first = a if x["order"][0]["name"] == "Ann" else b
+        x = first.get(f"/api/exchanges/{eid}").json()
+        others = [gg for gg in x["gifts"] if not gg["mine"]]
+        assert others[0].get("title") is None and others[0]["teaser"] and "from" not in others[0]   # still wrapped
+        mine = next(gg for gg in x["gifts"] if gg["mine"])
+        assert first.post(f"/api/exchanges/{eid}/open", json={"gift_id": mine["id"]}).status_code == 400   # not your own
+        x = first.post(f"/api/exchanges/{eid}/open", json={"gift_id": others[0]["id"]}).json()
+        second = b if first is a else a
+        x = second.post(f"/api/exchanges/{eid}/open", json={"gift_id": mine["id"]}).json()   # the last wrapped gift
+        assert x["status"] == "done" and all(gg.get("from") for gg in x["gifts"])
+
+
+def test_admin_adds_account_to_group(tmp_path, monkeypatch):
+    from fastapi.testclient import TestClient
+    from app.main import app
+    _game_setup(tmp_path, monkeypatch, "adm.db")
+    with TestClient(app) as admin, TestClient(app) as a, TestClient(app) as b:
+        signup(admin, "boss"); signup(a, "ann"); signup(b, "ben")
+        g = a.post("/api/groups", json={"name": "Fam"}).json()
+        assert a.get(f"/api/groups/{g['id']}").json()["addable"] == []          # only the admin gets the picker
+        assert a.post(f"/api/groups/{g['id']}/invite", json={"username": "ben"}).status_code == 400
+        v = admin.get(f"/api/groups/{g['id']}").json()
+        assert {u["username"] for u in v["addable"]} == {"boss", "ben"}
+        admin.post(f"/api/groups/{g['id']}/invite", json={"username": "ben"})
+        assert "ann" in [u["username"] for u in b.get("/api/users").json()]

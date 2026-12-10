@@ -69,6 +69,39 @@ CREATE TABLE IF NOT EXISTS group_members (
     joined_at TEXT NOT NULL,
     PRIMARY KEY (group_id, user_id)
 );
+CREATE TABLE IF NOT EXISTS exchanges (          -- white elephant games, one group each
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    group_id INTEGER NOT NULL REFERENCES groups(id) ON DELETE CASCADE,
+    name TEXT NOT NULL,
+    mode TEXT NOT NULL,                  -- 'room' (played in person) or 'online' (gifts added in the app)
+    price_limit REAL,
+    max_steals INTEGER DEFAULT 3,        -- a gift locks after this many steals (0 = no limit)
+    final_swap INTEGER DEFAULT 1,        -- the first player gets one last swap at the end
+    status TEXT NOT NULL DEFAULT 'setup',-- setup, playing, final, done
+    play_order TEXT,                     -- JSON list of user ids
+    turn INTEGER DEFAULT 0,              -- how many gifts have been opened
+    actor_id INTEGER,                    -- whose move it is
+    blocked_user INTEGER, blocked_gift INTEGER,   -- no stealing back the gift just taken from you
+    log TEXT DEFAULT '[]',
+    history TEXT DEFAULT '[]',           -- snapshots for undo
+    created_by INTEGER REFERENCES users(id) ON DELETE SET NULL,
+    created_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS exchange_players (
+    exchange_id INTEGER NOT NULL REFERENCES exchanges(id) ON DELETE CASCADE,
+    user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    PRIMARY KEY (exchange_id, user_id)
+);
+CREATE TABLE IF NOT EXISTS exchange_gifts (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    exchange_id INTEGER NOT NULL REFERENCES exchanges(id) ON DELETE CASCADE,
+    giver_id INTEGER,                    -- online: who brought it
+    number INTEGER,                      -- "Gift 3"
+    teaser TEXT, title TEXT, image TEXT, url TEXT, price REAL,
+    opened INTEGER DEFAULT 0,
+    holder_id INTEGER,
+    steals INTEGER DEFAULT 0
+);
 CREATE TABLE IF NOT EXISTS connections (      -- two people who see each other's lists (a < b)
     a INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
     b INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,

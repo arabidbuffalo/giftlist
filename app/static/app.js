@@ -290,11 +290,17 @@ function route() {
       } catch {}
     });
   }
+  const xm = location.pathname.match(/^\/x\/(\d+)/);
+  if (xm) {
+    if (!state.me) { state.next = location.pathname; state.flash = "Sign in to join the gift exchange."; history.replaceState(null, "", "/"); return showLanding(); }
+    return showExchange(+xm[1]);
+  }
   const m = location.pathname.match(/^\/u\/([^/]+)/);
   return m ? showList(decodeURIComponent(m[1])) : showLanding();
 }
 
-function showOnly(id) { for (const v of ["landing", "listView", "resetView"]) $("#" + v).hidden = v !== id; }
+function showOnly(id) { if (id !== "exchangeView") stopExchangePoll();
+  for (const v of ["landing", "listView", "resetView", "exchangeView"]) $("#" + v).hidden = v !== id; }
 
 async function showReset() {
   showOnly("resetView"); setHeader(false); setPage(state.site, state.effect);
@@ -319,6 +325,7 @@ function setHeader(onList) {
   if (me) $("#myListBtn").href = `/u/${me.username}`;
   $("#accountBtn").hidden = !me;
   $("#inviteBtn").hidden = !me || !onList;
+  $("#groupsBtn").hidden = !me || !onList;
   $("#shareListBtn").hidden = !mine;
   $("#signInBtn").hidden = !!me || !onList;
 }
@@ -337,7 +344,9 @@ async function showLanding() {
   if (state.me) { $("#whoami").textContent = state.me.display_name; $("#openMine").href = `/u/${state.me.username}`; }
   $("#landingFlash").hidden = !state.flash; if (state.flash) { $("#landingFlash").textContent = state.flash; state.flash = null; }
   $("#guestBrowse").hidden = !!state.me; $("#directory").hidden = !state.me; $("#browseHint").hidden = !state.me;
+  $("#groupsPanel").hidden = !state.me; $("#exchangesPanel").hidden = true;
   if (!state.me) return;
+  loadGroups();
   const users = await api("/api/users");
   // sections: each group, then people you're connected with directly, then (admin) everyone else
   const sections = new Map();
@@ -506,27 +515,35 @@ $("#editPhoto").addEventListener("change", async e => {
   finally { btn.disabled = false; e.target.value = ""; }
 });
 
-// ---- groups
+// ---- groups (home screen panel + Groups window), each opening a group's window
+const plural = (n, one, many = one + "s") => `${n} ${n === 1 ? one : many}`;
 async function loadGroups() {
-  const gs = await api("/api/groups");
-  $("#groupList").innerHTML = gs.length ? gs.map(g => `<li><a href="#" data-group="${g.id}"><b>${esc(g.name)}</b></a>
-      <span class="muted small">${g.members} ${g.members === 1 ? "member" : "members"}${g.is_member ? "" : " · you're not in it"}</span>
-      <button type="button" class="ghost small-btn" data-group="${g.id}">Open</button></li>`).join("")
-    : `<li class="muted small">You're not in any groups yet.</li>`;
+  const [gs, xs] = await Promise.all([api("/api/groups"), api("/api/exchanges").catch(() => [])]);
+  const live = new Map(); for (const x of xs) if (x.status !== "done") live.set(x.group, (live.get(x.group) || 0) + 1);
+  const rows = gs.length ? gs.map(g => `<li><a href="#" data-group="${g.id}"><span class="who">${esc(g.name)}</span>
+      <span class="muted small">${plural(g.members, "member")}${g.is_member ? "" : " · not in it"}${live.get(g.name) ? " · 🎁" : ""}</span></a></li>`).join("")
+    : `<li class="muted small">You're not in any groups yet. Make one below, then share its link.</li>`;
+  $("#groupList").innerHTML = rows; $("#homeGroups").innerHTML = rows;
+  const st = { setup: "Getting ready", playing: "Playing now", final: "Last swap", done: "Finished" };
+  $("#exchangesPanel").hidden = !xs.length;
+  $("#homeExchanges").innerHTML = xs.map(x => `<li><a href="/x/${x.id}" data-nav><span class="who">${esc(x.name)}</span>
+      <span class="muted small">${esc(x.group)} · ${st[x.status]}</span></a></li>`).join("");
 }
-$("#newGroupForm").addEventListener("submit", async e => {
+for (const id of ["#newGroupForm", "#homeNewGroup"]) $(id).addEventListener("submit", async e => {
   e.preventDefault(); const f = e.target;
-  try { const g = await api("/api/groups", { method: "POST", body: { name: f.name.value } }); f.reset(); openGroup(g.id); }
+  try { const g = await api("/api/groups", { method: "POST", body: { name: f.name.value } }); f.reset();
+        state.groupFrom = id === "#newGroupForm" ? "dlg" : "home"; loadGroups(); openGroup(g.id); }
   catch (x) { alert(x.message); }
 });
-$("#groupList").addEventListener("click", e => {
-  const id = e.target.closest("[data-group]")?.dataset.group;
-  if (id) { e.preventDefault(); openGroup(+id); }
+for (const id of ["#groupList", "#homeGroups"]) $(id).addEventListener("click", e => {
+  const g = e.target.closest("[data-group]")?.dataset.group;
+  if (g) { e.preventDefault(); state.groupFrom = id === "#groupList" ? "dlg" : "home"; openGroup(+g); }
 });
+$("#groupsBtn").addEventListener("click", async () => { await loadGroups(); $("#groupsDlg").showModal(); });
 const groupLink = code => `${location.origin}/join?group=${encodeURIComponent(code)}`;
 let currentGroup = null;
 async function openGroup(id) {
-  $("#inviteDlg").close(); $("#groupNewInvite").hidden = true; $("#groupStatus").hidden = true; $("#groupInviteForm").reset();
+  $("#groupsDlg").close(); $("#groupNewInvite").hidden = true; $("#groupStatus").hidden = true; $("#groupInviteForm").reset();
   await renderGroup(await api(`/api/groups/${id}`));
   $("#groupDlg").showModal();
 }
@@ -541,7 +558,23 @@ async function renderGroup(g) {
       ${g.can_manage && !m.me ? `<button type="button" class="ghost small-btn" data-kick="${esc(m.username)}" data-name="${esc(m.display_name)}">Remove</button>` : ""}</li>`).join("");
   for (const id of ["#groupRename", "#groupReset", "#groupDelete"]) $(id).hidden = !g.can_manage;
   $("#groupLeave").hidden = !g.is_member;
+  $("#groupAdminAdd").hidden = !g.addable?.length;
+  if (g.addable?.length) $("#groupAdminAdd").username.innerHTML = `<option value="">Admin: add an account…</option>`
+    + g.addable.map(u => `<option value="${esc(u.username)}">${esc(u.display_name)} (${esc(u.username)})</option>`).join("");
+  const xs = await api(`/api/groups/${g.id}/exchanges`).catch(() => []);
+  const st = { setup: "getting ready", playing: "playing now", final: "last swap", done: "finished" };
+  $("#groupExchanges").innerHTML = xs.length ? xs.map(x => `<li><a href="/x/${x.id}" data-nav>${esc(x.name)}</a>
+      <span class="muted small">${x.mode === "room" ? "in person" : "online"} · ${st[x.status]}</span></li>`).join("")
+    : `<li class="muted small">No games yet.</li>`;
 }
+function closeGroup() { $("#groupDlg").close(); if (state.groupFrom === "dlg") $("#groupsDlg").showModal(); else loadGroups(); }
+$("#groupAdminAdd").addEventListener("submit", e => groupDo(async () => {
+  e.preventDefault(); const u = e.target.username.value; if (!u) return;
+  await api(`/api/groups/${currentGroup.id}/invite`, { method: "POST", body: { username: u } });
+  await renderGroup(await api(`/api/groups/${currentGroup.id}`)); loadGroups();
+}));
+$("#groupExchanges").addEventListener("click", e => { if (e.target.closest("a[data-nav]")) $("#groupDlg").close(); });
+$("#groupNewExchange").addEventListener("click", () => openExchangeForm(null));
 const groupDo = async (fn) => { try { await fn(); } catch (x) { const st = $("#groupStatus"); st.className = "status error"; st.textContent = x.message; st.hidden = false; } };
 $("#groupInviteForm").addEventListener("submit", e => groupDo(async () => {
   e.preventDefault(); const f = e.target, email = f.email.value.trim(), st = $("#groupStatus");
@@ -580,13 +613,222 @@ $("#groupReset").addEventListener("click", () => groupDo(async () => {
 }));
 $("#groupLeave").addEventListener("click", () => groupDo(async () => {
   if (!confirm(`Leave ${currentGroup.name}? You'll stop seeing each other's lists unless you're connected another way.`)) return;
-  await api(`/api/groups/${currentGroup.id}/leave`, { method: "POST" }); $("#groupDlg").close(); openInvites();
+  await api(`/api/groups/${currentGroup.id}/leave`, { method: "POST" }); await loadGroups(); closeGroup();
 }));
 $("#groupDelete").addEventListener("click", () => groupDo(async () => {
   if (!confirm(`Delete ${currentGroup.name}? Everyone is taken out of the group. Their lists aren't touched.`)) return;
-  await api(`/api/groups/${currentGroup.id}`, { method: "DELETE" }); $("#groupDlg").close(); openInvites();
+  await api(`/api/groups/${currentGroup.id}`, { method: "DELETE" }); await loadGroups(); closeGroup();
 }));
-$("#groupBack").addEventListener("click", () => { $("#groupDlg").close(); openInvites(); });
+$("#groupBack").addEventListener("click", closeGroup);
+
+// ---- white elephant: /x/<id>
+let exState = null, exTimer = null, exLast = "";
+function stopExchangePoll() { clearInterval(exTimer); exTimer = null; }
+async function showExchange(id) {
+  showOnly("exchangeView"); setHeader(false); $("#exError").hidden = true;
+  try { renderExchange(await api(`/api/exchanges/${id}`)); }
+  catch (x) { $("#exName").textContent = "Gift exchange not found"; $("#exMeta").textContent = x.message;
+              for (const s of ["#exSetup", "#exPlay", "#exOrderPanel", "#exLogPanel", "#exTurn", "#exHostTools"]) $(s).hidden = true; return; }
+  stopExchangePoll();
+  exTimer = setInterval(async () => {
+    if (document.hidden || !exState || exState.status === "done" || document.querySelector("dialog[open]")) return;
+    try { const x = await api(`/api/exchanges/${exState.id}`); if (JSON.stringify(x) !== exLast) renderExchange(x); } catch {}
+  }, 4000);
+}
+function exError(msg) { const e = $("#exError"); e.textContent = msg; e.hidden = !msg; }
+async function exDo(path, opts = {}) {
+  exError("");
+  try { renderExchange(await api(`/api/exchanges/${exState.id}${path}`, opts)); }
+  catch (x) { exError(x.message); try { renderExchange(await api(`/api/exchanges/${exState.id}`)); } catch {} }
+}
+const exMove = (action, body = {}) => exDo(`/${action}`, { method: "POST", body: { ...body, as_user: exState.actor?.id } });
+
+function renderExchange(x) {
+  exState = x; exLast = JSON.stringify(x);
+  setPage(x.name, state.effect);
+  $("#exName").textContent = x.name;
+  $("#exMeta").textContent = `${x.group?.name || ""} · ${x.mode === "room" ? "In person" : "Online"} · hosted by ${x.host || "someone"}`;
+  $("#exRules").textContent = [x.price_limit ? `${money(x.price_limit)} limit` : "No price limit",
+    x.max_steals ? `a gift locks after ${plural(x.max_steals, "steal")}` : "no steal limit",
+    x.final_swap ? "player 1 gets a last swap" : null].filter(Boolean).join(" · ");
+  const setup = x.status === "setup", playing = x.status === "playing", final = x.status === "final", done = x.status === "done";
+  // turn banner
+  const t = $("#exTurn"); t.hidden = setup;
+  const meUp = x.actor && x.actor.id === x.me;
+  if (playing) t.innerHTML = `<b class="big">${meUp ? "🎁 Your turn!" : `🎁 ${esc(x.actor.name)}'s turn`}</b>
+      <span class="small muted">${x.blocked_gift ? (meUp ? "Your gift was just stolen. " : `${esc(x.actor.name)}'s gift was just stolen. `) : ""}Open a wrapped gift or steal one that's been opened.
+      ${x.can_act && !meUp ? ` You're the host, so you can tap for ${esc(x.actor.name)}.` : ""}</span>`;
+  else if (final) t.innerHTML = `<b class="big">${meUp ? "🔄 Your last swap" : `🔄 ${esc(x.actor.name)}'s last swap`}</b>
+      <span class="small muted">Everyone's had a turn. Swap with any unlocked gift, or keep the one you have.</span>`;
+  else if (done) t.innerHTML = `<b class="big">🎉 That's the game!</b><span class="small muted">Here's who went home with what.</span>`;
+  // setup
+  $("#exSetup").hidden = !setup;
+  if (setup) {
+    $("#exPlayers").innerHTML = x.players.length ? x.players.map(p => `<li><b>${esc(p.name)}</b>${p.id === x.me ? ` <span class="muted small">you</span>` : ""}
+        ${x.mode === "online" ? `<span class="small ${p.has_gift ? "ok" : "muted"}">${p.has_gift ? "✓ gift in" : "no gift yet"}</span>` : ""}
+        ${x.is_host && p.id !== x.me ? `<button type="button" class="ghost small-btn" data-drop="${p.id}">Remove</button>` : ""}</li>`).join("")
+      : `<li class="muted small">No one yet.</li>`;
+    $("#exJoin").hidden = x.joined; $("#exLeave").hidden = !x.joined;
+    $("#exJoin").textContent = x.mode === "online" ? "I'm in: add my gift" : "I'm in";
+    const mine = x.gifts.find(g => g.mine);
+    $("#exMyGift").hidden = x.mode !== "online" || !x.joined;
+    $("#exMyGift").innerHTML = mine
+      ? `<div class="ex-mine">${mine.image ? `<img src="${esc(mine.image)}" alt="">` : ""}<div><span class="muted small">Your gift</span><br><b>${esc(mine.title)}</b>
+          ${mine.teaser ? `<br><span class="small muted">Hint: ${esc(mine.teaser)}</span>` : ""}
+          ${x.price_limit && mine.price > x.price_limit ? `<br><span class="small warn">Over the ${money(x.price_limit)} limit</span>` : ""}</div>
+          <button type="button" class="ghost small-btn" id="exEditGift">Change</button></div>`
+      : `<button type="button" id="exAddGift">Add your gift</button>`;
+    const others = x.not_playing.filter(p => p.username);
+    $("#exAddPlayer").hidden = !x.is_host || !others.length;
+    $("#exAddPlayer").username.innerHTML = `<option value="">Add someone from the group…</option>` +
+      others.map(p => `<option value="${esc(p.username)}">${esc(p.name)}</option>`).join("");
+    $("#exHostRow").hidden = !x.is_host;
+  }
+  // gifts
+  $("#exPlay").hidden = setup;
+  if (!setup) {
+    const opened = x.gifts.filter(g => g.opened), wrapped = x.gifts.filter(g => !g.opened);
+    const canSteal = g => x.can_act && (playing || final) && g.holder && g.holder.id !== x.actor.id && !g.locked
+                          && !(playing && g.id === x.blocked_gift);
+    const card = g => `<div class="ex-gift${g.locked ? " locked" : ""}${g.holder?.id === x.me ? " mine" : ""}">
+        ${g.image ? `<img src="${esc(g.image)}" alt="" loading="lazy">` : `<div class="ex-gift-icon">🎁</div>`}
+        <div class="ex-gift-body"><b>${esc(g.title || `Gift ${g.number}`)}</b>
+          <span class="small">${g.holder ? (g.holder.id === x.me ? "You have it" : `With ${esc(g.holder.name)}`) : ""}</span>
+          <span class="small muted">${g.locked ? "🔒 Locked" : g.steals ? `Stolen ${g.steals}${x.max_steals ? ` of ${x.max_steals}` : ""}` : "Not stolen yet"}</span>
+          ${g.from ? `<span class="small muted">From ${esc(g.from)}</span>` : ""}
+          ${g.url ? `<a class="small" href="${esc(g.url)}" target="_blank" rel="noopener">See it</a>` : ""}
+          <div class="ex-gift-btns">
+            ${canSteal(g) ? `<button type="button" data-steal="${g.id}">${final ? "Swap" : "Steal"}</button>` : ""}
+            ${playing && g.id === x.blocked_gift && x.can_act ? `<span class="small muted">Can't steal back</span>` : ""}
+            ${x.mode === "room" && !done && (g.holder?.id === x.me || x.is_host) ? `<button type="button" class="ghost small-btn" data-name="${g.id}">${g.title ? "Rename" : "Say what it is"}</button>` : ""}
+          </div></div></div>`;
+    const wrap = g => `<div class="ex-gift wrapped"><div class="ex-gift-icon">🎁</div><div class="ex-gift-body">
+        <b>Gift ${g.number}</b>${g.mine ? `<span class="small muted">You brought this</span>` : ""}
+        ${g.teaser ? `<span class="small">“${esc(g.teaser)}”</span>` : ""}
+        ${x.can_act && playing && !(g.mine && meUp && wrapped.some(o => !o.mine)) ? `<div class="ex-gift-btns"><button type="button" data-open="${g.id}">Open</button></div>` : ""}</div></div>`;
+    $("#exGiftsHead").textContent = done ? "Who got what" : "Gifts";
+    $("#exGifts").innerHTML = (wrapped.length ? `<h3 class="small">Still wrapped (${wrapped.length})</h3><div class="ex-grid">${wrapped.map(wrap).join("")}</div>` : "")
+      + (opened.length ? `<h3 class="small">${done ? "" : "Opened"}</h3><div class="ex-grid">${opened.map(card).join("")}</div>`
+                       : x.mode === "room" ? `<p class="muted small">No gifts opened yet.</p>` : "");
+    $("#exPlayBtns").innerHTML = (x.can_act && playing && x.mode === "room" ? `<button type="button" id="exOpenNew">Open a new gift</button>` : "")
+      + (x.can_act && final ? `<button type="button" class="ghost" id="exKeep">Keep ${meUp ? "my" : "their"} gift</button>` : "");
+  }
+  // order + log
+  $("#exOrderPanel").hidden = setup;
+  $("#exOrder").innerHTML = x.order.map((p, i) => `<li class="${!done && x.actor && p.id === x.actor.id ? "now" : i < x.turn ? "went" : ""}">${esc(p.name)}${p.id === x.me ? " (you)" : ""}</li>`).join("");
+  $("#exLogPanel").hidden = !x.log.length;
+  $("#exLog").innerHTML = x.log.map(l => `<li>${esc(l)}</li>`).join("");
+  $("#exHostTools").hidden = !x.is_host;
+  $("#exUndo").hidden = !x.can_undo;
+}
+$("#exJoin").addEventListener("click", async () => {
+  await exDo("/players", { method: "POST", body: { playing: true } });
+  if (exState.mode === "online" && !exState.gifts.some(g => g.mine)) openGiftForm();
+});
+$("#exLeave").addEventListener("click", () => {
+  if (exState.mode === "online" && exState.gifts.some(g => g.mine) && !confirm("Leave the game? Your gift is taken out too.")) return;
+  exDo("/players", { method: "POST", body: { playing: false } });
+});
+$("#exPlayers").addEventListener("click", e => {
+  const id = e.target.dataset?.drop; if (!id) return;
+  const p = exState.players.find(p => p.id == id);
+  if (!confirm(`Take ${p.name} out of the game?`)) return;
+  exDo("/players", { method: "POST", body: { username: p.username, playing: false } });
+});
+$("#exAddPlayer").addEventListener("submit", e => {
+  e.preventDefault(); const u = e.target.username.value; if (u) exDo("/players", { method: "POST", body: { username: u, playing: true } });
+});
+$("#exStart").addEventListener("click", () => {
+  if (confirm(`Start ${exState.name} with ${plural(exState.players.length, "player")}? The turn order is drawn at random and nobody can join after this.`)) exMove("start");
+});
+$("#exEdit").addEventListener("click", () => openExchangeForm(exState));
+$("#exUndo").addEventListener("click", () => { if (confirm("Undo the last move?")) exDo("/undo", { method: "POST" }); });
+$("#exDelete").addEventListener("click", async () => {
+  if (!confirm(`Delete ${exState.name}? This can't be undone.`)) return;
+  try { await api(`/api/exchanges/${exState.id}`, { method: "DELETE" }); go("/"); } catch (x) { exError(x.message); }
+});
+$("#exchangeView").addEventListener("click", e => {
+  const b = e.target.closest("button"); if (!b) return;
+  if (b.id === "exAddGift" || b.id === "exEditGift") return openGiftForm();
+  if (b.id === "exOpenNew") {
+    const title = prompt("What's inside? (You can fill this in later.)", "");
+    if (title === null) return;
+    return exMove("open", { title });
+  }
+  if (b.id === "exKeep") return exMove("keep");
+  if (b.dataset.open) return exMove("open", { gift_id: +b.dataset.open });
+  if (b.dataset.steal) {
+    const g = exState.gifts.find(g => g.id == b.dataset.steal);
+    const who = exState.actor.id === exState.me ? "you" : exState.actor.name;
+    if (!confirm(`${exState.status === "final" ? "Swap for" : "Steal"} ${g.title || `Gift ${g.number}`} from ${g.holder.name}${who === "you" ? "" : ` (for ${who})`}?`)) return;
+    return exMove("steal", { gift_id: g.id });
+  }
+  if (b.dataset.name) {
+    const g = exState.gifts.find(g => g.id == b.dataset.name);
+    const title = prompt("What is it?", g.title || ""); if (title === null) return;
+    return exDo("/name", { method: "POST", body: { gift_id: g.id, title } });
+  }
+});
+// new game / settings
+function openExchangeForm(x) {
+  const f = $("#exNewForm"); f.reset(); $(".status", f).hidden = true;
+  state.exEditing = x;
+  $("#exNewTitle").textContent = x ? "Game settings" : "Start a white elephant";
+  $("#exNewSave").textContent = x ? "Save" : "Create";
+  if (x) { f.name.value = x.name; f.mode.value = x.mode; f.price_limit.value = x.price_limit || "";
+           f.max_steals.value = String(x.max_steals); f.final_swap.checked = x.final_swap; }
+  $("#exNewDlg").showModal();
+}
+$("#exNewForm").addEventListener("submit", async e => {
+  e.preventDefault(); const f = e.target, st = $(".status", f), x = state.exEditing;
+  const body = { name: f.name.value, mode: f.mode.value, price_limit: f.price_limit.value || null,
+                 max_steals: +f.max_steals.value, final_swap: f.final_swap.checked };
+  if (x && x.mode !== body.mode && x.mode === "online" && x.gifts.length &&
+      !confirm("Switching to in person removes the gifts people added. Go ahead?")) return;
+  try {
+    const r = x ? await api(`/api/exchanges/${x.id}`, { method: "PATCH", body })
+                : await api(`/api/groups/${currentGroup.id}/exchanges`, { method: "POST", body });
+    $("#exNewDlg").close(); $("#groupDlg").close();
+    if (x) renderExchange(r); else go(`/x/${r.id}`);
+  } catch (err) { st.textContent = err.message; st.hidden = false; }
+});
+// your gift (online games)
+function openGiftForm() {
+  const f = $("#exGiftForm"), mine = exState.gifts.find(g => g.mine); f.reset(); $(".status", f).hidden = true;
+  if (mine) { f.title.value = mine.title || ""; f.teaser.value = mine.teaser || ""; f.url.value = mine.url || "";
+              f.image.value = mine.image || ""; f.price.value = mine.price ?? ""; }
+  $("#exGiftRemove").hidden = !mine; giftPreview(); $("#exGiftDlg").showModal();
+}
+function giftPreview() { const f = $("#exGiftForm"), img = $("#exGiftPreview"); img.hidden = !f.image.value; if (f.image.value) img.src = f.image.value; }
+$("#exGiftForm").image.addEventListener("change", giftPreview);
+$("#exGiftFetch").addEventListener("click", async () => {
+  const f = $("#exGiftForm"), st = $(".status", f), btn = $("#exGiftFetch");
+  if (!f.url.value.trim()) return f.url.focus();
+  btn.disabled = true; btn.textContent = "Looking…"; st.hidden = true;
+  try {
+    const r = await api("/api/exchanges/lookup", { method: "POST", body: { url: f.url.value } });
+    f.url.value = r.url; if (r.title) f.title.value = r.title; if (r.image) f.image.value = r.image;
+    f.price.value = r.price ?? "";
+    st.className = "status"; st.hidden = false;
+    st.textContent = r.title ? (r.price ? `Found it: ${money(r.price)}.` : "Found it.") + (exState.price_limit && r.price > exState.price_limit ? ` That's over the ${money(exState.price_limit)} limit.` : "")
+                             : "Couldn't read that page. Type in what it is.";
+    giftPreview();
+  } catch (x) { st.className = "status error"; st.textContent = x.message; st.hidden = false; }
+  finally { btn.disabled = false; btn.textContent = "Fill in"; }
+});
+$("#exGiftForm").addEventListener("submit", async e => {
+  e.preventDefault(); const f = e.target, st = $(".status", f);
+  try {
+    renderExchange(await api(`/api/exchanges/${exState.id}/gift`, { method: "PUT", body: {
+      title: f.title.value, teaser: f.teaser.value, url: f.url.value, image: f.image.value,
+      price: f.price.value === "" ? null : +f.price.value } }));
+    $("#exGiftDlg").close();
+  } catch (x) { st.className = "status error"; st.textContent = x.message; st.hidden = false; }
+});
+$("#exGiftRemove").addEventListener("click", async () => {
+  try { renderExchange(await api(`/api/exchanges/${exState.id}/gift`, { method: "DELETE" })); $("#exGiftDlg").close(); }
+  catch (x) { alert(x.message); }
+});
 
 // ---- share my list (view-only link, no account needed)
 const myListLink = () => `${location.origin}/u/${encodeURIComponent(state.me.username)}`;

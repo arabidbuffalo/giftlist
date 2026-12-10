@@ -142,7 +142,17 @@ def group_view(user: dict, gid: int) -> dict:
             "is_member": db.is_member(gid, user["id"]),
             "members": [{"username": m["username"], "display_name": m["display_name"], "items": m["items"],
                          "me": m["id"] == user["id"]} for m in db.group_members(gid)],
-            "invites": [{**i, "code": pretty_code(i["code"])} for i in with_invites if i.get("group_id") == gid]}
+            "invites": [{**i, "code": pretty_code(i["code"])} for i in with_invites if i.get("group_id") == gid],
+            "addable": _addable(user, gid)}
+
+
+def _addable(user: dict, gid: int) -> list[dict]:
+    """For the admin: every account that isn't in the group yet."""
+    if not user["is_admin"]:
+        return []
+    inside = {m["username"] for m in db.group_members(gid)}
+    return [{"username": u["username"], "display_name": u["display_name"]}
+            for u in sorted(db.list_users(), key=lambda u: u["display_name"].lower()) if u["username"] not in inside]
 
 
 def pretty_group_code(code: str) -> str:
@@ -160,6 +170,18 @@ def invite_to_group(user: dict, gid: int, email: str | None) -> dict:
         added = [u for u in matches if db.add_member(gid, u["id"]) or True]
         return {"added": [public_person(u) for u in added]}
     return {"invite": create_invite(user, email, group_id=gid)}
+
+
+def admin_add_to_group(user: dict, gid: int, username: str) -> dict:
+    """The admin can put any existing account into a group."""
+    if not user["is_admin"]:
+        raise AccountError("Only the admin can add accounts directly.")
+    _group_for(user, gid)
+    u = db.user_by_name((username or "").strip())
+    if not u:
+        raise AccountError("There's no account with that username.")
+    db.add_member(gid, u["id"])
+    return {"added": [public_person(u)]}
 
 
 def join_group(user: dict, code: str) -> dict | None:

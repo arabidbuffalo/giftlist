@@ -332,3 +332,46 @@ button.claim-btn:not(:disabled):hover { background: rgba(80,250,123,.12); }
   color: var(--d-purple); }
 .directory .dir-head:first-child { margin-top: 0; }
 #landingFlash { margin: 0; }
+
+/* groups on the home screen */
+form.new-group.add-person { flex-direction: row; padding: 0; gap: 8px; margin-top: 10px; }
+#groupAdminAdd.add-person { flex-direction: row; padding: 0; gap: 8px; } #groupAdminAdd select { flex: 1; }
+#groupNewExchange { margin-top: 8px; width: 100%; }
+
+/* white elephant */
+#exchangeView { display: flex; flex-direction: column; gap: 14px; max-width: 760px; margin: 0 auto; padding: 16px; }
+.ex-head h2 { margin-top: 6px; }
+.ex-turn { display: flex; flex-direction: column; gap: 4px; }
+.ex-turn .big { font-size: 1.25rem; }
+.ex-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 10px; margin-bottom: 8px; }
+.ex-gift { border: 1px solid var(--line); border-radius: 12px; overflow: hidden; background: var(--d-dark); display: flex; flex-direction: column; }
+.ex-gift img { width: 100%; aspect-ratio: 1; object-fit: contain; background: var(--d-fg); }
+.ex-gift-icon { font-size: 2.4rem; text-align: center; padding: 14px 0 6px; }
+.ex-gift-body { display: flex; flex-direction: column; gap: 3px; padding: 10px; flex: 1; }
+.ex-gift-btns { display: flex; flex-wrap: wrap; gap: 6px; margin-top: auto; padding-top: 6px; }
+.ex-gift-btns button { flex: 1; }
+.ex-gift.wrapped { border-style: dashed; border-color: var(--d-purple); }
+.ex-gift.mine { border-color: var(--d-green); }
+.ex-gift.locked { opacity: .75; }
+.ex-order { margin: 0; padding-left: 22px; display: flex; flex-direction: column; gap: 4px; }
+.ex-order .now { color: var(--d-yellow); font-weight: 700; } .ex-order .went { color: var(--muted); }
+.ex-log { margin: 0; padding-left: 18px; display: flex; flex-direction: column; gap: 4px; font-size: .9rem; }
+.ex-log li:first-child { font-weight: 600; }
+.ex-mine { display: flex; gap: 10px; align-items: center; border: 1px solid var(--d-green); border-radius: 12px; padding: 10px; margin-top: 10px; }
+.ex-mine img { width: 56px; height: 56px; object-fit: contain; background: var(--d-fg); border-radius: 8px; }
+.ex-mine > div { flex: 1; }
+#exMyGift > button, #exJoinRow { margin-top: 10px; } #exMyGift > button { width: 100%; }
+#exAddPlayer.add-person { flex-direction: row; margin-top: 10px; } #exAddPlayer select { flex: 1; }
+#exHostRow { margin-top: 12px; }
+.ex-host-tools > * { flex: 0 0 auto; }
+.ok { color: var(--d-green); }
+.mode-pick { border: 0; padding: 0; margin: 0; display: flex; flex-direction: column; gap: 8px; }
+.mode-opt { flex-direction: row !important; align-items: flex-start; gap: 10px !important; border: 1px solid var(--line);
+  border-radius: 12px; padding: 10px; cursor: pointer; }
+.mode-opt input { width: auto; margin-top: 4px; accent-color: var(--d-purple); }
+.mode-opt:has(input:checked) { border-color: var(--d-purple); }
+.ex-row { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+label.check { flex-direction: row !important; align-items: center; gap: 8px !important; }
+label.check input { width: auto; accent-color: var(--d-purple); }
+#exGiftForm .add-person { flex-direction: row; }
+.gift-preview { max-width: 120px; max-height: 120px; object-fit: contain; background: var(--d-fg); border-radius: 8px; align-self: center; }
