@@ -143,7 +143,8 @@ the "Fill in the details" box: the name comes from the link, you type the price 
   every other member's list. Any member can invite by email or share the group link (it asks people to
   sign in or sign up, then joins them). The group's creator, or the admin, can rename it, remove members,
   make a new link or delete the group. Anyone can leave. Your groups have their own panel on the home
-  screen (and a Groups button on list pages). The admin can add any existing account to a group.
+  screen (and Groups in the ☰ menu). "Your people" on the home screen lists only people you're connected
+  with directly; group members are reached from their group. The admin can add any existing account to a group.
 - **White elephant**: open a group and tap *Start a white elephant*. Pick **in person** (real gifts; the app
   draws the turn order and tracks who has what, steals, locks and the last swap) or **online** (everyone adds a
   gift with a link, picture and a hint on the wrapping; gifts stay hidden until opened, and who brought each

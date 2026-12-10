@@ -375,3 +375,14 @@ label.check { flex-direction: row !important; align-items: center; gap: 8px !imp
 label.check input { width: auto; accent-color: var(--d-purple); }
 #exGiftForm .add-person { flex-direction: row; }
 .gift-preview { max-width: 120px; max-height: 120px; object-fit: contain; background: var(--d-fg); border-radius: 8px; align-self: center; }
+
+/* ☰ menu */
+.bar-actions { position: relative; align-items: center; }
+.bar-actions .menu-btn { font-size: 1.25rem; line-height: 1; padding: 7px 12px; }
+.menu { position: absolute; right: 0; top: calc(100% + 8px); z-index: 20; min-width: 220px; display: flex; flex-direction: column;
+  background: var(--card); border: 1px solid var(--line); border-radius: 14px; box-shadow: 0 14px 40px rgba(0,0,0,.5); padding: 6px; }
+.menu[hidden] { display: none; }
+.menu > a.btn, .menu > button { display: block; width: 100%; text-align: left; background: transparent; color: var(--ink);
+  border: 0; border-radius: 10px; padding: 12px 14px; font-weight: 500; font-size: 1rem; text-decoration: none; }
+.menu > a.btn:hover, .menu > button:not(:disabled):hover { background: var(--d-selection); color: var(--ink); }
+.menu > [hidden] { display: none !important; }

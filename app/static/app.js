@@ -319,16 +319,24 @@ $("#resetForm").addEventListener("submit", async e => {
 
 function setHeader(onList) {
   const me = state.me, mine = me && state.owner && state.owner.username === me.username;
+  const home = !$("#landing").hidden;
+  closeMenu();
   $("#listHeader").hidden = !onList;
-  $("#allLists").hidden = !onList;
-  $("#myListBtn").hidden = !me || mine || !onList;
+  $("#menuBtn").hidden = !me;
+  $("#allLists").hidden = home;
+  $("#myListBtn").hidden = !me || mine;
   if (me) $("#myListBtn").href = `/u/${me.username}`;
-  $("#accountBtn").hidden = !me;
-  $("#inviteBtn").hidden = !me || !onList;
-  $("#groupsBtn").hidden = !me || !onList;
-  $("#shareListBtn").hidden = !mine;
+  $("#shareListBtn").hidden = !me;
   $("#signInBtn").hidden = !!me || !onList;
 }
+// ---- the ☰ menu
+function closeMenu() { $("#menu").hidden = true; $("#menuBtn").setAttribute("aria-expanded", "false"); }
+$("#menuBtn").addEventListener("click", e => {
+  e.stopPropagation(); const open = $("#menu").hidden;
+  $("#menu").hidden = !open; $("#menuBtn").setAttribute("aria-expanded", String(open));
+});
+document.addEventListener("click", e => { if (!e.target.closest("#menu")) closeMenu(); else if (e.target.closest("a, button")) setTimeout(closeMenu); });
+document.addEventListener("keydown", e => { if (e.key === "Escape") closeMenu(); });
 
 async function showLanding() {
   loadResetRequests();
@@ -344,28 +352,18 @@ async function showLanding() {
   if (state.me) { $("#whoami").textContent = state.me.display_name; $("#openMine").href = `/u/${state.me.username}`; }
   $("#landingFlash").hidden = !state.flash; if (state.flash) { $("#landingFlash").textContent = state.flash; state.flash = null; }
   $("#guestBrowse").hidden = !!state.me; $("#directory").hidden = !state.me; $("#browseHint").hidden = !state.me;
+  $("#dirTitle").textContent = state.me ? "Your people" : "Looking for a list?";
   $("#groupsPanel").hidden = !state.me; $("#exchangesPanel").hidden = true;
   if (!state.me) return;
   loadGroups();
   const users = await api("/api/users");
-  // sections: each group, then people you're connected with directly, then (admin) everyone else
-  const sections = new Map();
-  for (const u of users) for (const v of (u.via.length ? u.via : ["__rest"])) {
-    if (!sections.has(v)) sections.set(v, []); sections.get(v).push(u);
-  }
-  const order = [...sections.keys()].filter(k => k !== "people" && k !== "__rest").sort()
-    .concat(sections.has("people") ? ["people"] : [], sections.has("__rest") ? ["__rest"] : []);
+  // just your people (connected directly). Group members are under Your groups. The admin also sees everyone else.
   const row = u => `<li><a href="/u/${encodeURIComponent(u.username)}" data-nav><span class="who">${esc(u.display_name)}</span>
         <span class="muted small">${u.items} ${u.items === 1 ? "idea" : "ideas"}</span></a></li>`;
-  if (users.length) {
-    $("#directory").innerHTML = order.map(k => `<li class="dir-head">${k === "people" ? "Your people" : k === "__rest" ? "Everyone else" : esc(k)}</li>`
-      + sections.get(k).map(row).join("")).join("");
-    return;
-  }
-  $("#directory").innerHTML = users.length
-    ? users.map(u => `<li><a href="/u/${encodeURIComponent(u.username)}" data-nav><span class="who">${esc(u.display_name)}</span>
-        <span class="muted small">${u.items} ${u.items === 1 ? "idea" : "ideas"}</span></a></li>`).join("")
-    : `<li class="muted small">No one yet. Open <b>People</b> on your list to add people or make a group.</li>`;
+  const mine = users.filter(u => u.via.includes("people")), rest = state.me.is_admin ? users.filter(u => !u.via.includes("people")) : [];
+  $("#directory").innerHTML = (mine.length ? mine.map(row).join("")
+      : `<li class="muted small">No one yet. Add people from <b>People</b>, or open one of your groups to see its members' lists.</li>`)
+    + (rest.length ? `<li class="dir-head">Everyone else</li>` + rest.map(row).join("") : "");
 }
 
 async function showList(username) {

@@ -13,14 +13,17 @@
   <div class="bar">
     <h1 id="title">Wishlist</h1>
     <div class="bar-actions">
-      <a id="allLists" class="ghost btn" href="/" data-nav hidden>All lists</a>
-      <button id="refreshAll" class="ghost admin-only" title="Check all prices now">↻ Prices</button>
-      <a id="myListBtn" class="ghost btn" href="/" data-nav hidden>My list</a>
-      <button id="shareListBtn" class="ghost" hidden>Share</button>
-      <button id="inviteBtn" class="ghost" hidden>People</button>
-      <button id="groupsBtn" class="ghost" hidden>Groups</button>
-      <button id="accountBtn" class="ghost" hidden>Account</button>
       <a id="signInBtn" class="ghost btn" href="/" data-nav hidden>Sign in</a>
+      <button id="menuBtn" class="ghost menu-btn" aria-label="Menu" aria-haspopup="true" aria-expanded="false" hidden>☰</button>
+      <nav id="menu" class="menu" hidden>
+        <a id="allLists" class="btn" href="/" data-nav>🏠 Home</a>
+        <a id="myListBtn" class="btn" href="/" data-nav>🎁 My list</a>
+        <button id="shareListBtn">🔗 Share my list</button>
+        <button id="inviteBtn">👥 People</button>
+        <button id="groupsBtn">👪 Groups</button>
+        <button id="refreshAll" class="admin-only" title="Check all prices now">↻ Check prices now</button>
+        <button id="accountBtn">⚙️ Account</button>
+      </nav>
     </div>
   </div>
   <div id="listHeader" hidden>
@@ -116,8 +119,8 @@
     </form>
   </section>
   <section class="panel">
-    <h2>Looking for a list?</h2>
-    <p class="muted small" id="browseHint">Pick someone's wishlist.</p>
+    <h2 id="dirTitle">Looking for a list?</h2>
+    <p class="muted small" id="browseHint">People you've added, and who've added you.</p>
     <p class="muted small" id="guestBrowse">Got a link to someone's list? Just open it, no account needed.
       Sign in to see your family's lists.</p>
     <ul id="directory" class="directory"></ul>
