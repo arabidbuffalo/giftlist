@@ -665,7 +665,7 @@ function setPage(title, effect) {
     p.style.left = `${Math.random() * 100}%`;
     p.style.animationDuration = `${(effect === "snow" ? 9 : 6) + Math.random() * (effect === "snow" ? 12 : 7)}s`;
     p.style.animationDelay = `${-Math.random() * 20}s`;
-    if (effect === "snow") { p.textContent = "❄"; p.style.fontSize = `${8 + Math.random() * 10}px`; }
+    if (effect === "snow") { p.textContent = "❄\uFE0E"; p.style.fontSize = `${8 + Math.random() * 10}px`; }
     else { p.style.background = CONFETTI_COLOURS[i % CONFETTI_COLOURS.length];
            const w = 6 + Math.random() * 5; p.style.width = `${w}px`; p.style.height = `${w * 1.6}px`; }
     fx.appendChild(p);

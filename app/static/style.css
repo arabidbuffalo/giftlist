@@ -233,9 +233,11 @@ details.pw label { margin-bottom: 10px; }
 @media (max-width: 699px) { .import-link { margin-top: 4px; font-size: .8rem; } }
 
 /* ---- Falling decorations: snow in December, confetti in someone's birthday month ---- */
-.fx { position: fixed; inset: 0; pointer-events: none; z-index: 4; overflow: hidden; }
+.fx { position: fixed; inset: 0; pointer-events: none; z-index: 0; overflow: hidden; }
+main, #adminNotice { position: relative; z-index: 1; }   /* snow drifts behind the boxes and cards */
 .fx i { position: absolute; top: -24px; font-style: normal; animation: fall linear infinite; will-change: transform; }
-.fx.snow i { color: var(--d-fg); opacity: .7; }
+.fx.snow i { color: var(--d-fg); opacity: .7; font-variant-emoji: text;
+  font-family: "Apple Symbols", "Segoe UI Symbol", "DejaVu Sans", sans-serif; }
 .fx.confetti i { width: 8px; height: 13px; border-radius: 2px; opacity: .9; animation-name: fall-spin; }
 @keyframes fall { to { transform: translateY(110vh) translateX(30px) rotate(180deg); } }
 @keyframes fall-spin { 0% { transform: translateY(0) rotate(0) rotateY(0); }
