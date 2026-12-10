@@ -56,6 +56,11 @@ CREATE TABLE IF NOT EXISTS users (
     is_admin INTEGER DEFAULT 0,
     created_at TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS claims (           -- "I'm getting this": never shown to the list's owner
+    item_id INTEGER PRIMARY KEY REFERENCES items(id) ON DELETE CASCADE,
+    user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    claimed_at TEXT NOT NULL
+);
 CREATE TABLE IF NOT EXISTS invites (
     code TEXT PRIMARY KEY,             -- normalized (uppercase, no dash)
     created_by INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
@@ -134,7 +139,38 @@ def update_item(item_id: int, fields: dict) -> None:
 
 def delete_item(item_id: int) -> None:
     with _lock, conn() as c:
+        c.execute("DELETE FROM claims WHERE item_id=?", (item_id,))
         c.execute("DELETE FROM items WHERE id=?", (item_id,))
+
+
+def claims_for(user_id: int) -> dict[int, dict]:
+    """Claims on one person's list: item id -> who's getting it."""
+    with _lock, conn() as c:
+        rows = c.execute("""SELECT c.item_id, c.user_id, c.claimed_at, u.display_name FROM claims c
+                            JOIN items i ON i.id=c.item_id JOIN users u ON u.id=c.user_id
+                            WHERE i.user_id=?""", (user_id,)).fetchall()
+    return {r["item_id"]: dict(r) for r in rows}
+
+
+def add_claim(item_id: int, user_id: int) -> bool:
+    """Claim an item. False if someone else already has."""
+    with _lock, conn() as c:
+        r = c.execute("SELECT user_id FROM claims WHERE item_id=?", (item_id,)).fetchone()
+        if r:
+            return r["user_id"] == user_id
+        c.execute("INSERT INTO claims (item_id, user_id, claimed_at) VALUES (?,?,?)", (item_id, user_id, now()))
+        return True
+
+
+def get_claim(item_id: int) -> dict | None:
+    with _lock, conn() as c:
+        r = c.execute("SELECT * FROM claims WHERE item_id=?", (item_id,)).fetchone()
+    return dict(r) if r else None
+
+
+def remove_claim(item_id: int) -> None:
+    with _lock, conn() as c:
+        c.execute("DELETE FROM claims WHERE item_id=?", (item_id,))
 
 
 def get_item(item_id: int) -> dict | None:
@@ -303,6 +339,7 @@ def update_user(user_id: int, fields: dict) -> None:
 
 def delete_user(user_id: int) -> None:
     with _lock, conn() as c:
+        c.execute("DELETE FROM claims WHERE user_id=? OR item_id IN (SELECT id FROM items WHERE user_id=?)", (user_id, user_id))
         c.execute("DELETE FROM items WHERE user_id=?", (user_id,))
         c.execute("DELETE FROM users WHERE id=?", (user_id,))
 

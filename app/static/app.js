@@ -50,8 +50,17 @@ function card(it) {
   const prioBtn = state.admin && !it.purchased
     ? `<button class="ghost prio-btn prio-${it.priority || 0}" data-prio="${it.id}" title="Priority: ${pr.label || "Normal"} (tap to change)"
          aria-label="Change priority, now ${pr.label || "Normal"}">${pr.icon || "☆"}</button>` : "";
+  // "I'm getting this" (never shown on your own list)
+  let claim = "", taken = false;
+  if (state.owner && !state.isOwner && !it.purchased) {
+    const c = it.claim;
+    if (!c) claim = `<button class="claim-btn" data-claim="${it.id}">🎁 I'm getting this</button>`;
+    else if (c.mine) claim = `<div class="claimed mine">✓ You're getting this <button class="ghost small-btn" data-unclaim="${it.id}">Undo</button></div>`;
+    else { taken = true; claim = `<div class="claimed">${esc(c.by)} is getting this${state.me?.is_admin
+             ? ` <button class="ghost small-btn" data-unclaim="${it.id}">Clear</button>` : ""}</div>`; }
+  }
   return `
-  <article class="card ${sale ? "on-sale" : ""} ${state.admin ? "has-edit" : ""} ${it.priority ? `prio-card-${it.priority}` : ""}" data-id="${it.id}">
+  <article class="card ${sale ? "on-sale" : ""} ${state.admin ? "has-edit" : ""} ${it.priority ? `prio-card-${it.priority}` : ""} ${taken ? "taken" : ""}" data-id="${it.id}">
     <a class="img" href="${esc(it.track_url)}" target="_blank" rel="noopener">${img}${star}</a>
     ${sale ? `<span class="ribbon">SALE${it.percent_off ? ` −${it.percent_off}%` : ""}</span>` : ""}
     <div class="body">
@@ -67,6 +76,7 @@ function card(it) {
         <span class="store" title="Price checked ${ago(it.last_checked)}">${esc(it.store)}${amz}</span>
         ${sparkline(it.history)}
       </div>
+      ${claim}
     </div>
     ${state.admin ? `<div class="card-tools">${prioBtn}<button class="ghost edit" data-edit="${it.id}" aria-label="Edit" title="Edit">✎</button></div>` : ""}
   </article>`;
@@ -91,6 +101,8 @@ function render() {
     "new": (a, b) => b.id - a.id,
   }[sort];
   if (by) active = [...active].sort(by);
+  const takenByOther = i => i.claim && !i.claim.mine;
+  active = [...active.filter(i => !takenByOther(i)), ...active.filter(takenByOther)];
   $("#grid").innerHTML = active.map(card).join("");
   $("#empty").hidden = state.items.length > 0;
   $("#empty").textContent = state.admin ? "Nothing here yet. Paste a product link above to add your first gift idea."
@@ -106,7 +118,8 @@ const possessive = n => n.endsWith("s") ? `${n}’` : `${n}’s`;
 
 function upsert(item) {
   const i = state.items.findIndex(x => x.id === item.id);
-  if (i >= 0) state.items[i] = item; else state.items.unshift(item);
+  if (i >= 0) state.items[i] = { ...item, claim: "claim" in item ? item.claim : state.items[i].claim };
+  else state.items.unshift(item);
   render();
 }
 
@@ -272,6 +285,8 @@ async function showLanding() {
   $("#claimNotice").hidden = !waiting;
   if (waiting) $("#claimCount").textContent = `${waiting} ${waiting === 1 ? "item" : "items"}`;
   if (state.me) { $("#whoami").textContent = state.me.display_name; $("#openMine").href = `/u/${state.me.username}`; }
+  $("#guestBrowse").hidden = !!state.me; $("#directory").hidden = !state.me; $("#browseHint").hidden = !state.me;
+  if (!state.me) return;
   const users = await api("/api/users");
   $("#directory").innerHTML = users.length
     ? users.map(u => `<li><a href="/u/${encodeURIComponent(u.username)}" data-nav><span class="who">${esc(u.display_name)}</span>
@@ -290,7 +305,7 @@ async function showList(username) {
     return;
   }
   $("#notFound").hidden = true;
-  state.owner = data.owner; state.admin = data.can_edit; state.items = data.items;
+  state.owner = data.owner; state.admin = data.can_edit; state.items = data.items; state.isOwner = data.is_owner;
   const asAdmin = data.can_edit && !data.is_owner;
   $("#adminEditing").hidden = !asAdmin;
   if (asAdmin) $("#adminEditing").textContent = `You're editing ${possessive(data.owner.display_name)} list as the admin. Changes show up on their list.`;
@@ -332,7 +347,8 @@ async function authSubmit(form, path, body) {
     if (r.user.must_change_password) { const tmp = form.password.value; form.reset(); return askNewPassword(tmp); }
     form.reset();
     if (state.signup.existing_items) state.signup = (await api("/api/me")).signup;   // the old list is claimed now
-    go(`/u/${r.user.username}`);
+    const next = state.next; state.next = null;
+    go(next && next.startsWith("/u/") ? next : `/u/${r.user.username}`);
   } catch (e) { err.hidden = false; err.textContent = e.message; }
   finally { btn.disabled = false; }
 }
@@ -415,6 +431,23 @@ $("#editPhoto").addEventListener("change", async e => {
         form.image.value = item.image || ""; btn.textContent = "✓ Photo updated"; }
   catch (x) { alert(x.message); btn.textContent = "📷 Upload a photo"; }
   finally { btn.disabled = false; e.target.value = ""; }
+});
+
+// ---- "I'm getting this"
+document.addEventListener("click", async e => {
+  const c = e.target.closest?.("[data-claim], [data-unclaim]");
+  if (!c) return;
+  if (!state.me) return $("#claimSignInDlg").showModal();
+  const id = c.dataset.claim || c.dataset.unclaim, it = state.items.find(x => x.id == id);
+  c.disabled = true;
+  try {
+    const r = await api(`/api/items/${id}/claim`, { method: c.dataset.claim ? "POST" : "DELETE" });
+    it.claim = r.claim; render();
+  } catch (x) { alert(x.message); load(); }
+});
+$("#claimSignIn").addEventListener("click", () => { $("#claimSignInDlg").close(); state.next = location.pathname; go("/"); });
+$("#claimSignUp").addEventListener("click", () => {
+  $("#claimSignInDlg").close(); state.next = location.pathname; go("/"); showAuthForm("signup");
 });
 
 // ---- import an Amazon wish list

@@ -131,6 +131,10 @@ the "Fill in the details" box: the name comes from the link, you type the price 
 - **The admin** (the first account) can edit every list: add, edit, delete, priorities, photos. A yellow note shows whose list you're editing.
 - **Invite** (top right, when signed in) makes a code like `K7QP-M2XR` and a link to send. Each code
   makes one account and expires after 7 days; unused ones can be cancelled from the same screen.
+- **I'm getting this**: on someone else's list, signed-in people can mark an item they'll buy. Others see
+  "Mom is getting this" (and the item moves to the end); the list's owner never sees anything. Guests are
+  asked to sign in or create an account first. The admin can clear a claim.
+- **Guests** (not signed in) see no list of people on the front page; links to a list still work.
 - **Purchased** items are hidden from everyone but the list's owner.
 - **Account** (top right) changes your password or signs you out. Changing it signs out your other devices.
 - **Birthday** (asked at sign-up, editable under Account) makes confetti fall on that person's list during

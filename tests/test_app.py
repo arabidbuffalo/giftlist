@@ -216,7 +216,7 @@ def test_accounts_and_separate_lists(monkeypatch):
         assert guest.get("/api/lists/alice").json()["is_owner"] is False
         assert alice.get("/api/lists/alice").json()["is_owner"] is True
         assert guest.get("/api/lists/nobody").status_code == 404
-        names = {u["username"]: u["items"] for u in guest.get("/api/users").json()}
+        names = {u["username"]: u["items"] for u in bob.get("/api/users").json()}
         assert names["alice"] == 1 and names["bob"] == 1
         # nobody can change someone else's items
         iid = a_item["id"]
@@ -818,3 +818,56 @@ def test_list_reports_effect(monkeypatch):
         assert guest.get("/api/me").json()["effect"] == "snow"                    # sign-in page
         monkeypatch.setattr(accounts, "local_today", lambda: date(2026, 12, 21))
         assert guest.get("/api/lists/decbaby").json()["effect"] == "snow"
+
+
+def test_im_getting_this(tmp_path, monkeypatch):
+    from fastapi.testclient import TestClient
+    from app.main import app
+    monkeypatch.setattr(db, "DB_PATH", str(tmp_path / "claims.db"))
+    monkeypatch.setattr(scraper, "fetch", fake_fetch)
+    monkeypatch.setattr(service, "_save_image", lambda i, u: u)
+    with TestClient(app) as admin, TestClient(app) as me, TestClient(app) as mom, TestClient(app) as sis, TestClient(app) as guest:
+        signup(admin, "boss"); signup(me, "trey"); signup(mom, "mom"); signup(sis, "sis")
+        item = me.post("/api/items", json={"url": "https://www.bestbuy.com/site/sony-xm5/6505727.p"}).json()
+        other = me.post("/api/items", json={"url": "https://electronics.sony.com/audio/headphones/wh1000xm5"}).json()
+        iid = item["id"]
+        # guests can look but not claim
+        assert "claim" not in guest.get("/api/lists/trey").json()["items"][0]
+        assert guest.get("/api/lists/trey").json()["can_claim"] is False
+        assert guest.post(f"/api/items/{iid}/claim").status_code == 401
+        # can't claim your own
+        assert me.post(f"/api/items/{iid}/claim").status_code == 400
+        # Mom claims; sister sees who; second claim refused
+        assert mom.post(f"/api/items/{iid}/claim").json()["claim"] == {"mine": True, "by": "Mom"}
+        seen = {i["id"]: i["claim"] for i in sis.get("/api/lists/trey").json()["items"]}
+        assert seen[iid] == {"mine": False, "by": "Mom"} and seen[other["id"]] is None
+        assert {i["id"]: i["claim"] for i in mom.get("/api/lists/trey").json()["items"]}[iid]["mine"] is True
+        assert sis.post(f"/api/items/{iid}/claim").status_code == 409
+        assert sis.delete(f"/api/items/{iid}/claim").status_code == 403          # only Mom (or the admin) can undo
+        # the owner never receives anything about it, from any endpoint
+        mine = me.get("/api/lists/trey").json()
+        assert all("claim" not in i for i in mine["items"]) and mine["can_claim"] is False
+        assert "claim" not in me.post(f"/api/items/{iid}/refresh").json()
+        assert "Mom" not in me.get("/api/lists/trey").text
+        assert me.delete(f"/api/items/{iid}/claim").status_code == 404           # can't peek by un-claiming either
+        # Mom changes her mind; sister can then claim
+        assert mom.delete(f"/api/items/{iid}/claim").json() == {"claim": None}
+        assert sis.post(f"/api/items/{iid}/claim").status_code == 200
+        # the admin can clear a claim (e.g. someone forgot)
+        assert admin.delete(f"/api/items/{iid}/claim").status_code == 200
+        assert {i["id"]: i["claim"] for i in sis.get("/api/lists/trey").json()["items"]}[iid] is None
+        # deleting the item removes its claim
+        mom.post(f"/api/items/{other['id']}/claim")
+        me.delete(f"/api/items/{other['id']}")
+        assert db.get_claim(other["id"]) is None
+
+
+def test_guests_get_no_directory(tmp_path, monkeypatch):
+    from fastapi.testclient import TestClient
+    from app.main import app
+    monkeypatch.setattr(db, "DB_PATH", str(tmp_path / "dir.db"))
+    with TestClient(app) as c, TestClient(app) as guest:
+        signup(c, "dirperson")
+        assert guest.get("/api/users").json() == []
+        assert [u["username"] for u in c.get("/api/users").json()] == ["dirperson"]
+        assert guest.get("/api/lists/dirperson").status_code == 200          # links still work

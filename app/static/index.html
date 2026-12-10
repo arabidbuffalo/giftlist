@@ -95,8 +95,10 @@
     </div>
   </section>
   <section class="panel">
-    <h2>Just looking?</h2>
-    <p class="muted small">Pick someone's wishlist. No account needed.</p>
+    <h2>Wishlists</h2>
+    <p class="muted small" id="browseHint">Pick someone's wishlist.</p>
+    <p class="muted small" id="guestBrowse">Got a link to someone's list? Just open it, no account needed.
+      Sign in to see your family's lists.</p>
     <ul id="directory" class="directory"></ul>
   </section>
 </main>
@@ -156,6 +158,20 @@
       <button value="save" id="saveBtn">Save</button>
     </div>
   </form>
+</dialog>
+
+<dialog id="claimSignInDlg">
+  <div class="dlg-body">
+    <h2>Sign in to mark this</h2>
+    <p class="muted small">So everyone knows who's getting what, you need an account. The person whose list
+      this is will never see it.</p>
+    <p class="muted small">New here? You'll need an invite code from someone who already has an account.</p>
+    <div class="row-btns">
+      <button type="button" id="claimSignIn">Sign in</button>
+      <button type="button" class="ghost" id="claimSignUp">Create account</button>
+    </div>
+    <div class="dlg-actions"><button type="button" class="ghost" data-close>Not now</button></div>
+  </div>
 </dialog>
 
 <dialog id="importDlg">

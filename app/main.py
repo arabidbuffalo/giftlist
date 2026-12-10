@@ -267,7 +267,10 @@ def me(request: Request):
 
 
 @app.get("/api/users")
-def users():
+def users(request: Request):
+    # Guests don't get a directory: they can still open a list from a link someone sent them.
+    if not current_user(request):
+        return []
     return db.list_users()
 
 
@@ -294,9 +297,42 @@ def get_list(username: str, request: Request):
     items = db.all_items(owner["id"])
     if not can_edit:
         items = [i for i in items if not i["purchased"]]  # purchased items are only for whoever manages the list
+    out = [_present(i) for i in items]
+    # "I'm getting this": shown to other signed-in people, and never sent to the list's owner at all
+    if viewer and not is_owner:
+        claims = db.claims_for(owner["id"])
+        for it in out:
+            cl = claims.get(it["id"])
+            it["claim"] = None if not cl else {"mine": cl["user_id"] == viewer["id"], "by": cl["display_name"]}
     return {"owner": {"username": owner["username"], "display_name": owner["display_name"]},
             "effect": accounts.effect_for(owner),   # snow / confetti / None
-            "is_owner": is_owner, "can_edit": can_edit, "items": [_present(i) for i in items]}
+            "is_owner": is_owner, "can_edit": can_edit, "can_claim": bool(viewer) and not is_owner,
+            "items": out}
+
+
+@app.post("/api/items/{item_id}/claim")
+def claim_item(item_id: int, request: Request):
+    user = require_user(request)
+    item = db.get_item(item_id)
+    if not item or item["purchased"]:
+        raise HTTPException(404, "That item isn't on the list anymore.")
+    if item.get("user_id") == user["id"]:
+        raise HTTPException(400, "That's on your own list.")
+    if not db.add_claim(item_id, user["id"]):
+        raise HTTPException(409, "Someone else is already getting this.")
+    return {"claim": {"mine": True, "by": user["display_name"]}}
+
+
+@app.delete("/api/items/{item_id}/claim")
+def unclaim_item(item_id: int, request: Request):
+    user = require_user(request)
+    item, cl = db.get_item(item_id), db.get_claim(item_id)
+    if not item or item.get("user_id") == user["id"]:
+        raise HTTPException(404, "Not found.")
+    if cl and cl["user_id"] != user["id"] and not user["is_admin"]:
+        raise HTTPException(403, "Only the person who's getting it can undo that.")
+    db.remove_claim(item_id)
+    return {"claim": None}
 
 
 def own_item(item_id: int, request: Request) -> dict:

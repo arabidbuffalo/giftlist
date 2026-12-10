@@ -245,3 +245,15 @@ details.pw label { margin-bottom: 10px; }
 .card-tools button.ghost:hover { border-color: var(--d-purple); }
 .card-tools .prio-btn.prio-1 { border-color: var(--d-pink); }
 .card-tools .prio-btn.prio-2 { border-color: var(--d-yellow); }
+
+/* ---- "I'm getting this" ---- */
+.claim-btn { margin-top: 6px; padding: 7px 10px; font-size: .85rem; background: transparent; color: var(--d-green);
+  border: 1px solid var(--d-green); }
+button.claim-btn:not(:disabled):hover { background: rgba(80,250,123,.12); }
+.claimed { margin-top: 6px; display: flex; align-items: center; gap: 6px; flex-wrap: wrap; font-size: .82rem;
+  color: var(--d-orange); font-weight: 600; }
+.claimed.mine { color: var(--d-green); }
+.claimed .small-btn { margin-left: auto; }
+.card.taken { opacity: .55; }
+.card.taken:hover { opacity: .85; }
+@media (max-width: 699px) { .claim-btn { font-size: .78rem; padding: 6px 8px; } .claimed { font-size: .74rem; } }
