@@ -82,6 +82,7 @@ class SignUp(BaseModel):
     email: str = ""
     birthday: str = ""
     invite: str = ""
+    group: str = ""     # a group's share-link code
 
 
 class Profile(BaseModel):
@@ -116,7 +117,7 @@ def signup(body: SignUp, request: Request, response: Response):
         raise HTTPException(429, "Too many tries. Wait a few minutes and try again.")
     try:
         user = accounts.create_account(body.username, body.display_name, body.password, body.email, body.birthday,
-                                       body.invite)
+                                       body.invite, body.group)
     except accounts.AccountError as e:
         accounts.record_failure(key)
         raise HTTPException(400, str(e))
@@ -274,9 +275,114 @@ def users(request: Request):
     viewer = current_user(request)
     if not viewer:
         return []
-    if viewer["is_admin"]:
-        return [u for u in db.list_users() if u["username"] != viewer["username"]]
-    return db.people_of(viewer["id"])
+    mine = accounts.visible_people(viewer)
+    if viewer["is_admin"]:                       # the admin sees everyone; tag the rest as "everyone else"
+        known = {p["username"] for p in mine}
+        mine += [{**u, "via": []} for u in db.list_users() if u["username"] not in known and u["username"] != viewer["username"]]
+        mine.sort(key=lambda p: p["display_name"].lower())
+    return mine
+
+
+# ---------------------------------------------------------------- groups
+
+class GroupName(BaseModel):
+    name: str
+
+
+class GroupInvite(BaseModel):
+    email: str
+
+
+class GroupCode(BaseModel):
+    code: str
+
+
+def _group_call(fn, *args):
+    try:
+        return fn(*args)
+    except accounts.AccountError as e:
+        raise HTTPException(400, str(e))
+
+
+@app.get("/api/groups")
+def my_groups(request: Request):
+    user = require_user(request)
+    gs = db.groups_of(None if user["is_admin"] else user["id"])
+    return [{"id": g["id"], "name": g["name"], "members": g["members"], "is_member": db.is_member(g["id"], user["id"])}
+            for g in gs]
+
+
+@app.post("/api/groups")
+def new_group(body: GroupName, request: Request):
+    return _group_call(accounts.create_group, require_user(request), body.name)
+
+
+@app.get("/api/groups/{gid}")
+def get_group(gid: int, request: Request):
+    return _group_call(accounts.group_view, require_user(request), gid)
+
+
+@app.patch("/api/groups/{gid}")
+def rename_group(gid: int, body: GroupName, request: Request):
+    user = require_user(request)
+    _group_call(accounts.rename_group, user, gid, body.name)
+    return accounts.group_view(user, gid)
+
+
+@app.delete("/api/groups/{gid}")
+def delete_group(gid: int, request: Request):
+    _group_call(accounts.delete_group, require_user(request), gid)
+    return {"ok": True}
+
+
+@app.post("/api/groups/{gid}/invite")
+def invite_to_group(gid: int, body: GroupInvite, request: Request):
+    user = require_user(request)
+    key = "people:" + _client(request)
+    if accounts.too_many_attempts(key) and not user["is_admin"]:
+        raise HTTPException(429, "Too many tries. Wait a few minutes.")
+    accounts.record_failure(key)
+    return _group_call(accounts.invite_to_group, user, gid, body.email)
+
+
+@app.post("/api/groups/{gid}/reset-link")
+def reset_group_link(gid: int, request: Request):
+    user = require_user(request)
+    _group_call(accounts.reset_group_link, user, gid)
+    return accounts.group_view(user, gid)
+
+
+@app.post("/api/groups/{gid}/leave")
+def leave_group(gid: int, request: Request):
+    _group_call(accounts.leave_group, require_user(request), gid)
+    return {"ok": True}
+
+
+@app.delete("/api/groups/{gid}/members/{username}")
+def remove_from_group(gid: int, username: str, request: Request):
+    user = require_user(request)
+    _group_call(accounts.remove_from_group, user, gid, username)
+    return accounts.group_view(user, gid)
+
+
+@app.post("/api/groups/join")
+def join_group(body: GroupCode, request: Request):
+    g = accounts.join_group(require_user(request), body.code)
+    if not g:
+        raise HTTPException(400, "That group link doesn't work anymore. Ask for a new one.")
+    return {"id": g["id"], "name": g["name"]}
+
+
+@app.get("/api/groups/link/{code}")
+def group_link_info(code: str, request: Request):
+    key = "invite:" + _client(request)
+    if accounts.too_many_attempts(key):
+        raise HTTPException(429, "Too many tries. Wait a few minutes.")
+    g = accounts.group_by_link(code)
+    if not g:
+        accounts.record_failure(key)
+        return {"valid": False}
+    return {"valid": True, "name": g["name"], "members": len(db.group_members(g["id"]))}
 
 
 class AddPerson(BaseModel):

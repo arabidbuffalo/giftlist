@@ -982,3 +982,64 @@ def test_admin_manages_anyones_people(tmp_path, monkeypatch):
         assert mom.post("/api/people", json={"username": "bro", "list": "gf"}).status_code == 403
         assert bro.delete("/api/people/aunt?list=mom").status_code == 403
         assert "others" not in mom.get("/api/people").json()
+
+
+def test_groups(tmp_path, monkeypatch):
+    from fastapi.testclient import TestClient
+    from app import accounts
+    from app.main import app
+    monkeypatch.setattr(db, "DB_PATH", str(tmp_path / "groups.db"))
+    monkeypatch.setattr(accounts, "REQUIRE_INVITE", True)
+    def names(c): return sorted(u["username"] for u in c.get("/api/users").json())
+    def via(c): return {u["username"]: u["via"] for u in c.get("/api/users").json()}
+    with TestClient(app) as admin, TestClient(app) as trey, TestClient(app) as mom, TestClient(app) as sam, \
+         TestClient(app) as bro, TestClient(app) as guest, TestClient(app) as outsider:
+        signup(admin, "boss")
+        code = admin.post("/api/invites").json()["code"]
+        trey.post("/api/signup", json={"username": "trey", "display_name": "Trey", "password": "secret1", "invite": code})
+        g = trey.post("/api/groups", json={"name": "Trey's family"}).json()
+        gid, link = g["id"], g["code"]
+        assert g["can_manage"] and [m["username"] for m in g["members"]] == ["trey"]
+        assert trey.post("/api/groups", json={"name": "  "}).status_code == 400
+        # sign up straight from the group link: no other invite needed, joins the group
+        assert guest.get(f"/api/groups/link/{link}").json() == {"valid": True, "name": "Trey's family", "members": 1}
+        r = mom.post("/api/signup", json={"username": "mom", "display_name": "Mom", "password": "secret1", "group": link})
+        assert r.status_code == 200, r.text
+        assert names(mom) == ["trey"] and via(mom)["trey"] == ["Trey's family"]
+        # any member can invite by email; no account -> invite that joins the group on sign-up
+        inv = mom.post(f"/api/groups/{gid}/invite", json={"email": "aunt@x.io"}).json()["invite"]
+        guest.post("/api/signup", json={"username": "aunt", "password": "secret1", "invite": inv["code"], "email": "aunt@x.io"})
+        assert sorted(m["username"] for m in trey.get(f"/api/groups/{gid}").json()["members"]) == ["aunt", "mom", "trey"]
+        assert names(guest) == ["mom", "trey"]                  # guest client is now aunt (signed in); sees the group
+        # a second group: Sam's family (Trey is in both, Mom is not)
+        code2 = trey.post("/api/invites").json()["code"]
+        sam.post("/api/signup", json={"username": "sam", "display_name": "Sam", "password": "secret1", "invite": code2, "email": "sam@x.io"})
+        g2 = sam.post("/api/groups", json={"name": "Sam's family"}).json()
+        bro.post("/api/signup", json={"username": "bro", "display_name": "Bro", "password": "secret1", "group": g2["code"]})
+        assert sam.post(f"/api/groups/{g2['id']}/invite", json={"email": "SAM@x.io"}).json()["added"]   # existing account: added
+        trey.post("/api/groups/join", json={"code": g2["code"]})            # existing account opens the group link
+        assert set(names(trey)) == {"aunt", "boss", "bro", "mom", "sam"}   # boss: Trey signed up with the admin's invite
+        assert names(mom) == ["aunt", "trey"]                                # Mom doesn't see Sam's brother
+        assert names(bro) == ["sam", "trey"] and "mom" not in names(bro)
+        assert set(via(trey)["sam"]) == {"Sam's family", "people"}          # connected directly and via the group
+        # only members (or the admin) can see a group; only its creator (or the admin) can manage it
+        assert outsider.get(f"/api/groups/{gid}").status_code == 401
+        assert bro.get(f"/api/groups/{gid}").status_code == 400
+        assert mom.delete(f"/api/groups/{gid}/members/aunt").status_code == 400
+        assert mom.patch(f"/api/groups/{gid}", json={"name": "x"}).status_code == 400
+        assert admin.get(f"/api/groups/{gid}").json()["can_manage"] is True
+        assert {x["name"] for x in admin.get("/api/groups").json()} == {"Trey's family", "Sam's family"}
+        assert [x["name"] for x in mom.get("/api/groups").json()] == ["Trey's family"]
+        # creator manages: rename, remove someone, new link (old one stops working)
+        assert trey.patch(f"/api/groups/{gid}", json={"name": "Hall family"}).json()["name"] == "Hall family"
+        trey.delete(f"/api/groups/{gid}/members/aunt")
+        assert "aunt" not in names(mom)
+        new = trey.post(f"/api/groups/{gid}/reset-link").json()["code"]
+        assert new != link and guest.get(f"/api/groups/link/{link}").json()["valid"] is False
+        assert outsider.post("/api/signup", json={"username": "late", "password": "secret1", "group": link}).status_code == 400
+        # leaving
+        assert bro.post(f"/api/groups/{g2['id']}/leave").status_code == 200 and "bro" not in names(trey)
+        # deleting a group leaves everyone's lists alone
+        assert sam.delete(f"/api/groups/{g2['id']}").status_code == 200
+        assert "sam" in names(trey) and via(trey)["sam"] == ["people"]       # still connected directly
+        assert sam.get(f"/api/groups/{g2['id']}").status_code == 400

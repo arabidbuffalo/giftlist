@@ -68,7 +68,7 @@ def pretty_code(code: str) -> str:
     return f"{code[:4]}-{code[4:]}"
 
 
-def create_invite(user: dict, email: str | None = None) -> dict:
+def create_invite(user: dict, email: str | None = None, group_id: int | None = None) -> dict:
     if not ALLOW_SIGNUP:
         raise AccountError("New accounts are turned off on this site, so invites can't be used right now.")
     open_invites = [i for i in db.user_invites(user["id"]) if not i["used_at"]]
@@ -76,7 +76,7 @@ def create_invite(user: dict, email: str | None = None) -> dict:
         raise AccountError(f"You have {MAX_OPEN_INVITES} unused invites. Cancel one before making another.")
     code = "".join(secrets.choice(_INVITE_ALPHABET) for _ in range(8))
     expires = (datetime.now(timezone.utc) + timedelta(days=INVITE_DAYS)).isoformat(timespec="seconds")
-    db.add_invite(code, user["id"], expires, email)
+    db.add_invite(code, user["id"], expires, email, group_id)
     return {"code": pretty_code(code), "expires_at": expires}
 
 
@@ -106,6 +106,117 @@ def accept_invite(user: dict, code: str) -> dict | None:
         db.connect(user["id"], inv["created_by"])
         db.use_invite(inv["code"], user["id"])
     return db.get_user(inv["created_by"])
+
+
+# ---------------------------------------------------------------- groups
+
+def _new_group_code() -> str:
+    return "".join(secrets.choice(_INVITE_ALPHABET) for _ in range(10))
+
+
+def _group_for(user: dict, gid: int, manage: bool = False) -> dict:
+    """The group, if this person may see it (member or admin) or manage it (creator or admin)."""
+    g = db.get_group(gid)
+    if not g or not (user["is_admin"] or db.is_member(gid, user["id"])):
+        raise AccountError("That group doesn't exist or you're not in it.")
+    if manage and not (user["is_admin"] or g["created_by"] == user["id"]):
+        raise AccountError("Only the person who made the group (or the admin) can do that.")
+    return g
+
+
+def create_group(user: dict, name: str) -> dict:
+    name = (name or "").strip()[:60]
+    if not name:
+        raise AccountError("Give the group a name, like “Trey's family”.")
+    gid = db.create_group(name, user["id"], _new_group_code())
+    return group_view(user, gid)
+
+
+def group_view(user: dict, gid: int) -> dict:
+    g = _group_for(user, gid)
+    can_manage = bool(user["is_admin"] or g["created_by"] == user["id"])
+    creator = db.get_user(g["created_by"]) if g["created_by"] else None
+    with_invites = [i for i in db.user_invites(user["id"]) if not i["used_at"]]
+    return {"id": g["id"], "name": g["name"], "code": pretty_group_code(g["join_code"]),
+            "created_by": creator["display_name"] if creator else None, "can_manage": can_manage,
+            "is_member": db.is_member(gid, user["id"]),
+            "members": [{"username": m["username"], "display_name": m["display_name"], "items": m["items"],
+                         "me": m["id"] == user["id"]} for m in db.group_members(gid)],
+            "invites": [{**i, "code": pretty_code(i["code"])} for i in with_invites if i.get("group_id") == gid]}
+
+
+def pretty_group_code(code: str) -> str:
+    return f"{code[:5]}-{code[5:]}"
+
+
+def invite_to_group(user: dict, gid: int, email: str | None) -> dict:
+    """Add someone by email: existing accounts join now, others get an invite that joins them on sign-up."""
+    _group_for(user, gid)
+    email = clean_email(email)
+    if not email:
+        raise AccountError("Type their email address.")
+    matches = db.users_by_email(email)
+    if matches:
+        added = [u for u in matches if db.add_member(gid, u["id"]) or True]
+        return {"added": [public_person(u) for u in added]}
+    return {"invite": create_invite(user, email, group_id=gid)}
+
+
+def join_group(user: dict, code: str) -> dict | None:
+    g = db.group_by_code(normalize_code(code))
+    if not g:
+        return None
+    db.add_member(g["id"], user["id"])
+    return g
+
+
+def group_by_link(code: str) -> dict | None:
+    return db.group_by_code(normalize_code(code))
+
+
+def leave_group(user: dict, gid: int) -> None:
+    _group_for(user, gid)
+    db.remove_member(gid, user["id"])
+
+
+def remove_from_group(user: dict, gid: int, username: str) -> None:
+    _group_for(user, gid, manage=True)
+    other = db.user_by_name(username)
+    if not other or not db.remove_member(gid, other["id"]):
+        raise AccountError("They're not in this group.")
+
+
+def rename_group(user: dict, gid: int, name: str) -> None:
+    _group_for(user, gid, manage=True)
+    name = (name or "").strip()[:60]
+    if not name:
+        raise AccountError("Give the group a name.")
+    db.update_group(gid, {"name": name})
+
+
+def reset_group_link(user: dict, gid: int) -> None:
+    _group_for(user, gid, manage=True)
+    db.update_group(gid, {"join_code": _new_group_code()})
+
+
+def delete_group(user: dict, gid: int) -> None:
+    _group_for(user, gid, manage=True)
+    db.delete_group(gid)
+
+
+def visible_people(user: dict) -> list[dict]:
+    """Front page: your people plus everyone in your groups, each tagged with where they come from."""
+    out: dict[str, dict] = {}
+    for p in db.people_of(user["id"]):
+        out[p["username"]] = {**p, "via": ["people"]}
+    for g in db.groups_of(user["id"]):
+        for m in db.group_members(g["id"]):
+            if m["id"] == user["id"]:
+                continue
+            e = out.setdefault(m["username"], {"username": m["username"], "display_name": m["display_name"],
+                                                "items": m["items"], "via": []})
+            e["via"].append(g["name"])
+    return sorted(out.values(), key=lambda p: p["display_name"].lower())
 
 
 def public_person(u: dict) -> dict:
@@ -185,14 +296,18 @@ def birthday_month(user: dict) -> int | None:
 
 
 def create_account(username: str, display_name: str, password: str,
-                   email: str | None = None, birthday: str | None = None, invite: str | None = None) -> dict:
+                   email: str | None = None, birthday: str | None = None, invite: str | None = None,
+                   group: str | None = None) -> dict:
     state = signup_state()
     if not state["open"]:
         raise AccountError("New accounts are turned off on this site.")
+    grp = db.group_by_code(normalize_code(group)) if group else None   # a group's link counts as an invite
     code = normalize_code(invite) if invite else None
     if code and not db.invite_valid(code):
         code = None if not state["invite_required"] else code   # optional codes: a bad one is just ignored
-    if state["invite_required"] and not (code and db.invite_valid(code)):
+    if grp and code and not db.invite_valid(code):
+        code = None
+    if state["invite_required"] and not grp and not (code and db.invite_valid(code)):
         raise AccountError("You need a valid invite code to sign up. Ask someone with an account to send you one.")
     username = clean_username(username)
     if not USERNAME_RE.match(username):
@@ -204,7 +319,7 @@ def create_account(username: str, display_name: str, password: str,
     display_name = (display_name or "").strip()[:40] or username
     try:
         return db.create_user(username, display_name, hash_password(password), clean_email(email),
-                              clean_birthday(birthday), invite_code=code)
+                              clean_birthday(birthday), invite_code=code, group_id=grp["id"] if grp else None)
     except ValueError:
         raise AccountError("That invite was just used or has expired. Ask for a new one.")
 

@@ -56,6 +56,19 @@ CREATE TABLE IF NOT EXISTS users (
     is_admin INTEGER DEFAULT 0,
     created_at TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS groups (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    name TEXT NOT NULL,
+    created_by INTEGER REFERENCES users(id) ON DELETE SET NULL,
+    join_code TEXT NOT NULL UNIQUE,     -- the group's share link (/join?group=CODE)
+    created_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS group_members (
+    group_id INTEGER NOT NULL REFERENCES groups(id) ON DELETE CASCADE,
+    user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    joined_at TEXT NOT NULL,
+    PRIMARY KEY (group_id, user_id)
+);
 CREATE TABLE IF NOT EXISTS connections (      -- two people who see each other's lists (a < b)
     a INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
     b INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
@@ -133,6 +146,8 @@ def init() -> None:
         have = {r["name"] for r in c.execute("PRAGMA table_info(invites)")}
         if "email" not in have:   # invites made for a specific email address
             c.execute("ALTER TABLE invites ADD COLUMN email TEXT")
+        if "group_id" not in have:   # invites to join a group
+            c.execute("ALTER TABLE invites ADD COLUMN group_id INTEGER")
         if not had_connections:
             # First run with connections: connect everyone to whoever invited them, so nobody starts empty.
             for r in c.execute("SELECT id, invited_by FROM users WHERE invited_by IS NOT NULL").fetchall():
@@ -223,12 +238,13 @@ def count_users() -> int:
 
 
 def create_user(username: str, display_name: str, password_hash: str,
-                email: str | None = None, birthday: str | None = None, invite_code: str | None = None) -> dict:
+                email: str | None = None, birthday: str | None = None, invite_code: str | None = None,
+                group_id: int | None = None) -> dict:
     """Create an account. The first account becomes the admin and takes over any list made before accounts existed.
     With invite_code, the invite is used up in the same step (so one code can't make two accounts)."""
     with _lock, conn() as c:
         first = c.execute("SELECT COUNT(*) FROM users").fetchone()[0] == 0
-        inviter = None
+        inviter, inv = None, None
         if invite_code:
             inv = c.execute("SELECT * FROM invites WHERE code=? AND used_by IS NULL AND expires_at>=?",
                             (invite_code, now())).fetchone()
@@ -241,8 +257,15 @@ def create_user(username: str, display_name: str, password_hash: str,
         uid = cur.lastrowid
         if invite_code:
             c.execute("UPDATE invites SET used_by=?, used_at=? WHERE code=?", (uid, now(), invite_code))
-            lo, hi = sorted((uid, inviter))
-            c.execute("INSERT OR IGNORE INTO connections (a, b, created_at) VALUES (?,?,?)", (lo, hi, now()))
+            if inv["group_id"]:        # a group invite: join the group (everyone there sees each other)
+                c.execute("INSERT OR IGNORE INTO group_members (group_id, user_id, joined_at) VALUES (?,?,?)",
+                          (inv["group_id"], uid, now()))
+            else:
+                lo, hi = sorted((uid, inviter))
+                c.execute("INSERT OR IGNORE INTO connections (a, b, created_at) VALUES (?,?,?)", (lo, hi, now()))
+        if group_id:
+            c.execute("INSERT OR IGNORE INTO group_members (group_id, user_id, joined_at) VALUES (?,?,?)",
+                      (group_id, uid, now()))
         if first:
             c.execute("UPDATE items SET user_id=? WHERE user_id IS NULL", (uid,))
     return get_user(uid)
@@ -266,10 +289,10 @@ def users_by_email(email: str) -> list[dict]:
     return [dict(r) for r in rows]
 
 
-def add_invite(code: str, user_id: int, expires_at: str, email: str | None = None) -> None:
+def add_invite(code: str, user_id: int, expires_at: str, email: str | None = None, group_id: int | None = None) -> None:
     with _lock, conn() as c:
-        c.execute("INSERT INTO invites (code, created_by, created_at, expires_at, email) VALUES (?,?,?,?,?)",
-                  (code, user_id, now(), expires_at, email))
+        c.execute("INSERT INTO invites (code, created_by, created_at, expires_at, email, group_id) VALUES (?,?,?,?,?,?)",
+                  (code, user_id, now(), expires_at, email, group_id))
 
 
 def get_invite(code: str) -> dict | None:
@@ -385,6 +408,84 @@ def connected(x: int, y: int) -> bool:
 def removed_between(x: int, y: int) -> bool:
     with _lock, conn() as c:
         return bool(c.execute("SELECT 1 FROM removals WHERE (a=? AND b=?) OR (a=? AND b=?)", (x, y, y, x)).fetchone())
+
+
+# ---------------------------------------------------------------- groups
+
+def create_group(name: str, user_id: int, join_code: str) -> int:
+    with _lock, conn() as c:
+        gid = c.execute("INSERT INTO groups (name, created_by, join_code, created_at) VALUES (?,?,?,?)",
+                        (name, user_id, join_code, now())).lastrowid
+        c.execute("INSERT INTO group_members (group_id, user_id, joined_at) VALUES (?,?,?)", (gid, user_id, now()))
+    return gid
+
+
+def get_group(gid: int) -> dict | None:
+    with _lock, conn() as c:
+        r = c.execute("SELECT * FROM groups WHERE id=?", (gid,)).fetchone()
+    return dict(r) if r else None
+
+
+def group_by_code(code: str) -> dict | None:
+    with _lock, conn() as c:
+        r = c.execute("SELECT * FROM groups WHERE join_code=?", (code,)).fetchone()
+    return dict(r) if r else None
+
+
+def update_group(gid: int, fields: dict) -> None:
+    sets = ",".join(f"{k}=?" for k in fields)
+    with _lock, conn() as c:
+        c.execute(f"UPDATE groups SET {sets} WHERE id=?", [*fields.values(), gid])
+
+
+def delete_group(gid: int) -> None:
+    with _lock, conn() as c:
+        c.execute("DELETE FROM group_members WHERE group_id=?", (gid,))
+        c.execute("DELETE FROM invites WHERE group_id=? AND used_by IS NULL", (gid,))
+        c.execute("DELETE FROM groups WHERE id=?", (gid,))
+
+
+def add_member(gid: int, user_id: int) -> bool:
+    with _lock, conn() as c:
+        return c.execute("INSERT OR IGNORE INTO group_members (group_id, user_id, joined_at) VALUES (?,?,?)",
+                         (gid, user_id, now())).rowcount > 0
+
+
+def remove_member(gid: int, user_id: int) -> bool:
+    with _lock, conn() as c:
+        return c.execute("DELETE FROM group_members WHERE group_id=? AND user_id=?", (gid, user_id)).rowcount > 0
+
+
+def is_member(gid: int, user_id: int) -> bool:
+    with _lock, conn() as c:
+        return bool(c.execute("SELECT 1 FROM group_members WHERE group_id=? AND user_id=?", (gid, user_id)).fetchone())
+
+
+def groups_of(user_id: int | None) -> list[dict]:
+    """A person's groups (or every group when user_id is None), with member counts."""
+    q = """SELECT g.*, (SELECT COUNT(*) FROM group_members m WHERE m.group_id=g.id) AS members
+           FROM groups g {} ORDER BY LOWER(g.name)"""
+    with _lock, conn() as c:
+        if user_id is None:
+            rows = c.execute(q.format("")).fetchall()
+        else:
+            rows = c.execute(q.format("JOIN group_members gm ON gm.group_id=g.id AND gm.user_id=?"), (user_id,)).fetchall()
+    return [dict(r) for r in rows]
+
+
+def group_members(gid: int) -> list[dict]:
+    with _lock, conn() as c:
+        rows = c.execute("""SELECT u.id, u.username, u.display_name,
+                                   (SELECT COUNT(*) FROM items i WHERE i.user_id=u.id AND i.purchased=0) AS items
+                            FROM users u JOIN group_members m ON m.user_id=u.id WHERE m.group_id=?
+                            ORDER BY LOWER(u.display_name)""", (gid,)).fetchall()
+    return [dict(r) for r in rows]
+
+
+def shares_group(x: int, y: int) -> bool:
+    with _lock, conn() as c:
+        return bool(c.execute("""SELECT 1 FROM group_members a JOIN group_members b ON a.group_id=b.group_id
+                                 WHERE a.user_id=? AND b.user_id=?""", (x, y)).fetchone())
 
 
 def people_of(user_id: int) -> list[dict]:

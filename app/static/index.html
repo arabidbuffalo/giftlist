@@ -93,6 +93,7 @@
       <p class="status error" hidden></p>
     </form>
   </section>
+  <p class="panel notice" id="landingFlash" hidden></p>
   <section class="panel" id="signedInPanel" hidden>
     <p>Signed in as <b id="whoami"></b>.</p>
     <div class="row-btns">
@@ -164,6 +165,38 @@
       <button value="save" id="saveBtn">Save</button>
     </div>
   </form>
+</dialog>
+
+<dialog id="groupDlg">
+  <div class="dlg-body">
+    <h2 id="groupName"></h2>
+    <p class="muted small" id="groupMeta"></p>
+    <h3 class="small">Invite to this group</h3>
+    <form id="groupInviteForm" class="add-person">
+      <input name="email" type="email" placeholder="Their email address" autocomplete="off" autocapitalize="none" required>
+      <button>Invite</button>
+    </form>
+    <div id="groupNewInvite" hidden>
+      <p class="small" id="groupNewInviteFor"></p>
+      <p class="share-link" id="groupNewInviteLink"></p>
+    </div>
+    <p class="small muted">Or share the group's link. Anyone who opens it joins after signing in or making an account.</p>
+    <p class="share-link" id="groupLinkText"></p>
+    <div class="row-btns">
+      <button type="button" id="groupShare">Share</button>
+      <button type="button" class="ghost" id="groupCopy">Copy link</button>
+    </div>
+    <p class="status" id="groupStatus" hidden></p>
+    <h3 class="small">Members</h3>
+    <ul class="invite-list" id="groupMembers"></ul>
+    <div class="dlg-actions wrap">
+      <button type="button" class="ghost" id="groupRename" hidden>Rename</button>
+      <button type="button" class="ghost" id="groupReset" hidden>New link</button>
+      <button type="button" class="ghost danger" id="groupLeave">Leave group</button>
+      <button type="button" class="ghost danger" id="groupDelete" hidden>Delete group</button>
+    </div>
+    <div class="dlg-actions"><button type="button" class="ghost" id="groupBack">Back</button></div>
+  </div>
 </dialog>
 
 <dialog id="shareDlg">
@@ -277,6 +310,15 @@
     <ul class="invite-list" id="peopleList"></ul>
     <h3 class="small" id="invitesHeading" hidden>Waiting to join</h3>
     <ul class="invite-list" id="inviteList"></ul>
+    <div id="groupsSection">
+      <h3 class="small">Groups</h3>
+      <p class="muted small">Everyone in a group sees everyone else in it. You can be in as many as you like.</p>
+      <ul class="invite-list" id="groupList"></ul>
+      <form id="newGroupForm" class="add-person">
+        <input name="name" placeholder="New group name, e.g. Trey's family" maxlength="60" required>
+        <button>Create</button>
+      </form>
+    </div>
     <div class="dlg-actions"><button type="button" class="ghost" data-close>Done</button></div>
   </div>
 </dialog>

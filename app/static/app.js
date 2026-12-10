@@ -250,6 +250,26 @@ addEventListener("popstate", route);
 
 function route() {
   if (location.pathname === "/reset") return showReset();
+  if (location.pathname === "/join" && new URLSearchParams(location.search).get("group")) {   // a group's link
+    const gcode = new URLSearchParams(location.search).get("group");
+    history.replaceState(null, "", "/");
+    if (state.me) {
+      return api("/api/groups/join", { method: "POST", body: { code: gcode } })
+        .then(g => { state.flash = `You joined ${g.name}. Everyone in it can see each other's lists now.`; return showLanding(); })
+        .catch(x => { state.flash = x.message; return showLanding(); });
+    }
+    state.pendingGroup = gcode;
+    return showLanding().then(async () => {
+      showAuthForm("signup"); $("#signupForm").display_name.focus();
+      try {
+        const g = await api(`/api/groups/link/${encodeURIComponent(gcode)}`);
+        const st = $("#signupForm .status"); st.className = "status"; st.hidden = false;
+        st.textContent = g.valid ? `You're invited to join “${g.name}”. Make an account (or sign in if you have one) to join.`
+                                 : "That group link doesn't work anymore. Ask for a new one.";
+        if (g.valid) { $("#inviteField").required = false; $("#inviteField").hidden = true; }
+      } catch {}
+    });
+  }
   if (location.pathname === "/join") {               // invite link: open sign-up with the code filled in
     const code = new URLSearchParams(location.search).get("code") || "";
     history.replaceState(null, "", "/");
@@ -315,13 +335,28 @@ async function showLanding() {
   $("#claimNotice").hidden = !waiting;
   if (waiting) $("#claimCount").textContent = `${waiting} ${waiting === 1 ? "item" : "items"}`;
   if (state.me) { $("#whoami").textContent = state.me.display_name; $("#openMine").href = `/u/${state.me.username}`; }
+  $("#landingFlash").hidden = !state.flash; if (state.flash) { $("#landingFlash").textContent = state.flash; state.flash = null; }
   $("#guestBrowse").hidden = !!state.me; $("#directory").hidden = !state.me; $("#browseHint").hidden = !state.me;
   if (!state.me) return;
   const users = await api("/api/users");
+  // sections: each group, then people you're connected with directly, then (admin) everyone else
+  const sections = new Map();
+  for (const u of users) for (const v of (u.via.length ? u.via : ["__rest"])) {
+    if (!sections.has(v)) sections.set(v, []); sections.get(v).push(u);
+  }
+  const order = [...sections.keys()].filter(k => k !== "people" && k !== "__rest").sort()
+    .concat(sections.has("people") ? ["people"] : [], sections.has("__rest") ? ["__rest"] : []);
+  const row = u => `<li><a href="/u/${encodeURIComponent(u.username)}" data-nav><span class="who">${esc(u.display_name)}</span>
+        <span class="muted small">${u.items} ${u.items === 1 ? "idea" : "ideas"}</span></a></li>`;
+  if (users.length) {
+    $("#directory").innerHTML = order.map(k => `<li class="dir-head">${k === "people" ? "Your people" : k === "__rest" ? "Everyone else" : esc(k)}</li>`
+      + sections.get(k).map(row).join("")).join("");
+    return;
+  }
   $("#directory").innerHTML = users.length
     ? users.map(u => `<li><a href="/u/${encodeURIComponent(u.username)}" data-nav><span class="who">${esc(u.display_name)}</span>
         <span class="muted small">${u.items} ${u.items === 1 ? "idea" : "ideas"}</span></a></li>`).join("")
-    : `<li class="muted small">No lists yet. Create an account to start the first one.</li>`;
+    : `<li class="muted small">No one yet. Open <b>People</b> on your list to add people or make a group.</li>`;
 }
 
 async function showList(username) {
@@ -379,6 +414,12 @@ async function authSubmit(form, path, body) {
     if (r.user.must_change_password) { const tmp = form.password.value; form.reset(); return askNewPassword(tmp); }
     form.reset();
     if (state.signup.existing_items) state.signup = (await api("/api/me")).signup;   // the old list is claimed now
+    if (state.pendingGroup) {                       // came from a group's link
+      const code = state.pendingGroup; state.pendingGroup = null;
+      try { const g = await api("/api/groups/join", { method: "POST", body: { code } });
+            state.flash = `You joined ${g.name}. Everyone in it can see each other's lists now.`; } catch {}
+      return go("/");
+    }
     const next = state.next; state.next = null;
     go(next && next.startsWith("/u/") ? next : `/u/${r.user.username}`);
   } catch (e) { err.hidden = false; err.textContent = e.message; }
@@ -391,7 +432,7 @@ $("#signinForm").addEventListener("submit", e => {
 $("#signupForm").addEventListener("submit", e => {
   e.preventDefault(); const f = e.target;
   authSubmit(f, "/api/signup", { username: f.username.value, display_name: f.display_name.value,
-                                 password: f.password.value, invite: f.invite.value,
+                                 password: f.password.value, invite: f.invite.value, group: state.pendingGroup || "",
                                  email: f.email.value, birthday: f.birthday.value });
 });
 
@@ -464,6 +505,88 @@ $("#editPhoto").addEventListener("change", async e => {
   catch (x) { alert(x.message); btn.textContent = "📷 Upload a photo"; }
   finally { btn.disabled = false; e.target.value = ""; }
 });
+
+// ---- groups
+async function loadGroups() {
+  const gs = await api("/api/groups");
+  $("#groupList").innerHTML = gs.length ? gs.map(g => `<li><a href="#" data-group="${g.id}"><b>${esc(g.name)}</b></a>
+      <span class="muted small">${g.members} ${g.members === 1 ? "member" : "members"}${g.is_member ? "" : " · you're not in it"}</span>
+      <button type="button" class="ghost small-btn" data-group="${g.id}">Open</button></li>`).join("")
+    : `<li class="muted small">You're not in any groups yet.</li>`;
+}
+$("#newGroupForm").addEventListener("submit", async e => {
+  e.preventDefault(); const f = e.target;
+  try { const g = await api("/api/groups", { method: "POST", body: { name: f.name.value } }); f.reset(); openGroup(g.id); }
+  catch (x) { alert(x.message); }
+});
+$("#groupList").addEventListener("click", e => {
+  const id = e.target.closest("[data-group]")?.dataset.group;
+  if (id) { e.preventDefault(); openGroup(+id); }
+});
+const groupLink = code => `${location.origin}/join?group=${encodeURIComponent(code)}`;
+let currentGroup = null;
+async function openGroup(id) {
+  $("#inviteDlg").close(); $("#groupNewInvite").hidden = true; $("#groupStatus").hidden = true; $("#groupInviteForm").reset();
+  await renderGroup(await api(`/api/groups/${id}`));
+  $("#groupDlg").showModal();
+}
+async function renderGroup(g) {
+  currentGroup = g;
+  $("#groupName").textContent = g.name;
+  $("#groupMeta").textContent = `${g.members.length} ${g.members.length === 1 ? "member" : "members"}` + (g.created_by ? ` · made by ${g.created_by}` : "");
+  $("#groupLinkText").textContent = groupLink(g.code);
+  $("#groupShare").hidden = !navigator.share;
+  $("#groupMembers").innerHTML = g.members.map(m => `<li><a href="/u/${encodeURIComponent(m.username)}" data-nav>${esc(m.display_name)}</a>
+      <span class="muted small">${m.me ? "you" : `${m.items} ${m.items === 1 ? "idea" : "ideas"}`}</span>
+      ${g.can_manage && !m.me ? `<button type="button" class="ghost small-btn" data-kick="${esc(m.username)}" data-name="${esc(m.display_name)}">Remove</button>` : ""}</li>`).join("");
+  for (const id of ["#groupRename", "#groupReset", "#groupDelete"]) $(id).hidden = !g.can_manage;
+  $("#groupLeave").hidden = !g.is_member;
+}
+const groupDo = async (fn) => { try { await fn(); } catch (x) { const st = $("#groupStatus"); st.className = "status error"; st.textContent = x.message; st.hidden = false; } };
+$("#groupInviteForm").addEventListener("submit", e => groupDo(async () => {
+  e.preventDefault(); const f = e.target, email = f.email.value.trim(), st = $("#groupStatus");
+  const r = await api(`/api/groups/${currentGroup.id}/invite`, { method: "POST", body: { email } });
+  $("#groupNewInvite").hidden = true; f.reset();
+  if (r.added) { st.className = "status"; st.textContent = `✓ ${r.added.map(p => p.display_name).join(", ")} joined the group.`; st.hidden = false;
+                 await renderGroup(await api(`/api/groups/${currentGroup.id}`)); }
+  else { $("#groupNewInviteFor").textContent = `${email} doesn't have an account yet. Send them this link: it joins them to ${currentGroup.name} when they sign up.`;
+         $("#groupNewInviteLink").textContent = inviteLink(r.invite.code); $("#groupNewInvite").hidden = false; }
+}));
+$("#groupShare").addEventListener("click", async () => {
+  try { await navigator.share({ title: `Join ${currentGroup.name}`, url: groupLink(currentGroup.code),
+                                text: `Join "${currentGroup.name}" on our wishlist site so we can all see each other's lists!` }); } catch {}
+});
+$("#groupCopy").addEventListener("click", async () => {
+  const st = $("#groupStatus");
+  try { await navigator.clipboard.writeText(groupLink(currentGroup.code)); st.textContent = "Link copied."; }
+  catch { st.textContent = "Couldn't copy automatically. Press and hold the link above to copy it."; }
+  st.className = "status"; st.hidden = false;
+});
+$("#groupMembers").addEventListener("click", e => {
+  const u = e.target.dataset?.kick;
+  if (u) return groupDo(async () => {
+    if (!confirm(`Remove ${e.target.dataset.name} from ${currentGroup.name}?`)) return;
+    await renderGroup(await api(`/api/groups/${currentGroup.id}/members/${encodeURIComponent(u)}`, { method: "DELETE" }));
+  });
+  if (e.target.closest("a[data-nav]")) $("#groupDlg").close();
+});
+$("#groupRename").addEventListener("click", () => groupDo(async () => {
+  const name = prompt("New name for the group:", currentGroup.name);
+  if (name && name.trim()) await renderGroup(await api(`/api/groups/${currentGroup.id}`, { method: "PATCH", body: { name } }));
+}));
+$("#groupReset").addEventListener("click", () => groupDo(async () => {
+  if (!confirm("Make a new link? The old link will stop working. People already in the group stay in it.")) return;
+  await renderGroup(await api(`/api/groups/${currentGroup.id}/reset-link`, { method: "POST" }));
+}));
+$("#groupLeave").addEventListener("click", () => groupDo(async () => {
+  if (!confirm(`Leave ${currentGroup.name}? You'll stop seeing each other's lists unless you're connected another way.`)) return;
+  await api(`/api/groups/${currentGroup.id}/leave`, { method: "POST" }); $("#groupDlg").close(); openInvites();
+}));
+$("#groupDelete").addEventListener("click", () => groupDo(async () => {
+  if (!confirm(`Delete ${currentGroup.name}? Everyone is taken out of the group. Their lists aren't touched.`)) return;
+  await api(`/api/groups/${currentGroup.id}`, { method: "DELETE" }); $("#groupDlg").close(); openInvites();
+}));
+$("#groupBack").addEventListener("click", () => { $("#groupDlg").close(); openInvites(); });
 
 // ---- share my list (view-only link, no account needed)
 const myListLink = () => `${location.origin}/u/${encodeURIComponent(state.me.username)}`;
@@ -635,6 +758,8 @@ async function loadInvites() {
         <span class="muted small">${p.items} ${p.items === 1 ? "idea" : "ideas"}</span>
         <button type="button" class="ghost small-btn" data-remove="${esc(p.username)}" data-name="${esc(p.display_name)}">Remove</button></li>`).join("")
     : `<li class="muted small">No one yet. Add someone above, or open a list link someone sent you.</li>`;
+  $("#groupsSection").hidden = !!other;
+  if (!other) loadGroups();
   $("#invitesHeading").hidden = !r.invites.length;
   $("#inviteList").innerHTML = r.invites.map(i => `<li><code>${esc(i.code)}</code>
       <span class="muted small">${i.email ? esc(i.email) + " · " : ""}expires ${new Date(i.expires_at).toLocaleDateString()}</span>
