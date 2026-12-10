@@ -259,3 +259,60 @@ button.claim-btn:not(:disabled):hover { background: rgba(80,250,123,.12); }
 .card.taken { opacity: .55; }
 .card.taken:hover { opacity: .85; }
 @media (max-width: 699px) { .claim-btn { font-size: .78rem; padding: 6px 8px; } .claimed { font-size: .74rem; } }
+
+/* ---- People ---- */
+.add-person { display: flex; gap: 8px; }
+.add-person input { flex: 1; }
+#peopleList li a { color: var(--ink); font-weight: 600; text-decoration: none; }
+#peopleList li a:hover { color: var(--d-purple); }
+#inviteDlg form.add-person { flex-direction: row; padding: 0; gap: 8px; }
+
+/* ---- Views: more room for every layout ---- */
+.views { display: inline-flex; border: 1px solid var(--line); border-radius: 10px; overflow: hidden; }
+.views button { border: 0; border-radius: 0; padding: 6px 10px; font-size: .82rem; color: var(--muted); }
+.views button + button { border-left: 1px solid var(--line); }
+.views button[aria-checked="true"] { background: var(--d-selection); color: var(--ink); }
+.tags { display: none; gap: 10px; flex-wrap: wrap; }
+.prio-inline, .sale-inline { font-size: .75rem; font-weight: 700; }
+.prio-inline.prio-1 { color: var(--d-pink); } .prio-inline.prio-2 { color: var(--d-yellow); }
+.sale-inline { color: var(--d-red); }
+
+/* Large: smaller pictures with breathing room */
+.grid.view-large { grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: 22px; }
+@media (min-width: 700px) { .grid.view-large { grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); gap: 28px; } }
+.view-large .card .img { aspect-ratio: 4 / 3; }
+.view-large .card .img img { padding: 20px; }
+.view-large .body { padding: 14px 16px 16px; gap: 8px; }
+
+/* Compact: one row per item with a small picture */
+.grid.view-compact, .grid.view-list { grid-template-columns: 1fr; gap: 12px; }
+@media (min-width: 900px) { .grid.view-compact, .grid.view-list { grid-template-columns: 1fr 1fr; gap: 14px 18px; } }
+.view-compact .card { flex-direction: row; align-items: stretch; }
+.view-compact .card .img { width: 84px; height: 84px; flex: none; aspect-ratio: auto; margin: 12px 0 12px 12px;
+  border-radius: 10px; overflow: hidden; align-self: flex-start; }
+.view-compact .card .img img { padding: 6px; }
+.view-compact .card .img .noimg { font-size: 1.8rem; }
+.view-compact .body, .view-list .body { padding: 10px 14px; gap: 4px; min-width: 0; }
+.view-compact .name, .view-list .name { -webkit-line-clamp: 2; font-size: .92rem; }
+.view-compact .price-row, .view-list .price-row { margin-top: 2px; }
+.view-compact .price, .view-list .price { font-size: 1.05rem; }
+
+/* List: no pictures at all */
+.view-list .card .img { display: none; }
+
+/* Shared by compact + list */
+.view-compact .ribbon, .view-list .ribbon, .view-compact .card .img .star { display: none; }
+.view-compact .tags, .view-list .tags { display: flex; }
+.view-compact .card.has-edit .body, .view-list .card.has-edit .body { padding-right: 96px; }
+.view-compact .card-tools, .view-list .card-tools { top: 10px; right: 10px; }
+.view-compact .claim-btn, .view-list .claim-btn { align-self: flex-start; }
+.view-compact .spark, .view-list .spark { display: none; }
+.view-compact .card.prio-card-2:not(.on-sale), .view-list .card.prio-card-2:not(.on-sale) { box-shadow: var(--shadow); }
+
+@media (max-width: 699px) {
+  .grid.view-large { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; }
+  .view-large .card .img img { padding: 14px; }
+  .view-large .body { padding: 10px 11px 12px; }
+  .views span { display: none; }   /* icons only on phones */
+  .views button { padding: 5px 10px; font-size: .95rem; }
+}

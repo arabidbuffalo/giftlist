@@ -56,6 +56,17 @@ CREATE TABLE IF NOT EXISTS users (
     is_admin INTEGER DEFAULT 0,
     created_at TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS connections (      -- two people who see each other's lists (a < b)
+    a INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    b INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    created_at TEXT NOT NULL,
+    PRIMARY KEY (a, b)
+);
+CREATE TABLE IF NOT EXISTS removals (         -- someone removed someone: opening a link won't reconnect them
+    a INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    b INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    PRIMARY KEY (a, b)
+);
 CREATE TABLE IF NOT EXISTS claims (           -- "I'm getting this": never shown to the list's owner
     item_id INTEGER PRIMARY KEY REFERENCES items(id) ON DELETE CASCADE,
     user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
@@ -103,6 +114,7 @@ def conn() -> sqlite3.Connection:
 
 def init() -> None:
     with _lock, conn() as c:
+        had_connections = bool(c.execute("SELECT 1 FROM sqlite_master WHERE name='connections'").fetchone())
         c.executescript(SCHEMA)
         have = {r["name"] for r in c.execute("PRAGMA table_info(items)")}
         for col, typ in (("variant_key", "TEXT"), ("variants", "TEXT"), ("user_id", "INTEGER"),
@@ -118,6 +130,15 @@ def init() -> None:
         for col in ("email", "birthday"):   # birthday is YYYY-MM-DD
             if col not in have:
                 c.execute(f"ALTER TABLE users ADD COLUMN {col} TEXT")
+        have = {r["name"] for r in c.execute("PRAGMA table_info(invites)")}
+        if "email" not in have:   # invites made for a specific email address
+            c.execute("ALTER TABLE invites ADD COLUMN email TEXT")
+        if not had_connections:
+            # First run with connections: connect everyone to whoever invited them, so nobody starts empty.
+            for r in c.execute("SELECT id, invited_by FROM users WHERE invited_by IS NOT NULL").fetchall():
+                lo, hi = sorted((r["id"], r["invited_by"]))
+                if lo != hi:
+                    c.execute("INSERT OR IGNORE INTO connections (a, b, created_at) VALUES (?,?,?)", (lo, hi, now()))
 
 
 def insert_item(fields: dict) -> int:
@@ -220,6 +241,8 @@ def create_user(username: str, display_name: str, password_hash: str,
         uid = cur.lastrowid
         if invite_code:
             c.execute("UPDATE invites SET used_by=?, used_at=? WHERE code=?", (uid, now(), invite_code))
+            lo, hi = sorted((uid, inviter))
+            c.execute("INSERT OR IGNORE INTO connections (a, b, created_at) VALUES (?,?,?)", (lo, hi, now()))
         if first:
             c.execute("UPDATE items SET user_id=? WHERE user_id IS NULL", (uid,))
     return get_user(uid)
@@ -243,10 +266,21 @@ def users_by_email(email: str) -> list[dict]:
     return [dict(r) for r in rows]
 
 
-def add_invite(code: str, user_id: int, expires_at: str) -> None:
+def add_invite(code: str, user_id: int, expires_at: str, email: str | None = None) -> None:
     with _lock, conn() as c:
-        c.execute("INSERT INTO invites (code, created_by, created_at, expires_at) VALUES (?,?,?,?)",
-                  (code, user_id, now(), expires_at))
+        c.execute("INSERT INTO invites (code, created_by, created_at, expires_at, email) VALUES (?,?,?,?,?)",
+                  (code, user_id, now(), expires_at, email))
+
+
+def get_invite(code: str) -> dict | None:
+    with _lock, conn() as c:
+        r = c.execute("SELECT * FROM invites WHERE code=? AND used_by IS NULL AND expires_at>=?", (code, now())).fetchone()
+    return dict(r) if r else None
+
+
+def use_invite(code: str, user_id: int) -> None:
+    with _lock, conn() as c:
+        c.execute("UPDATE invites SET used_by=?, used_at=? WHERE code=? AND used_by IS NULL", (user_id, now(), code))
 
 
 def invite_valid(code: str) -> bool:
@@ -320,6 +354,51 @@ def peek_reset_token(token_hash: str) -> bool:
     with _lock, conn() as c:
         r = c.execute("SELECT expires_at FROM reset_tokens WHERE token_hash=?", (token_hash,)).fetchone()
     return bool(r and r["expires_at"] >= now())
+
+
+# ---------------------------------------------------------------- connections
+
+def connect(x: int, y: int) -> bool:
+    """Connect two people (both ways). Clears any earlier removal between them. True if newly connected."""
+    if x == y:
+        return False
+    lo, hi = sorted((x, y))
+    with _lock, conn() as c:
+        c.execute("DELETE FROM removals WHERE (a=? AND b=?) OR (a=? AND b=?)", (x, y, y, x))
+        return c.execute("INSERT OR IGNORE INTO connections (a, b, created_at) VALUES (?,?,?)",
+                         (lo, hi, now())).rowcount > 0
+
+
+def disconnect(remover: int, other: int) -> bool:
+    lo, hi = sorted((remover, other))
+    with _lock, conn() as c:
+        c.execute("INSERT OR IGNORE INTO removals (a, b) VALUES (?,?)", (remover, other))
+        return c.execute("DELETE FROM connections WHERE a=? AND b=?", (lo, hi)).rowcount > 0
+
+
+def connected(x: int, y: int) -> bool:
+    lo, hi = sorted((x, y))
+    with _lock, conn() as c:
+        return bool(c.execute("SELECT 1 FROM connections WHERE a=? AND b=?", (lo, hi)).fetchone())
+
+
+def removed_between(x: int, y: int) -> bool:
+    with _lock, conn() as c:
+        return bool(c.execute("SELECT 1 FROM removals WHERE (a=? AND b=?) OR (a=? AND b=?)", (x, y, y, x)).fetchone())
+
+
+def people_of(user_id: int) -> list[dict]:
+    """Everyone connected to this person, with how many open items they have."""
+    with _lock, conn() as c:
+        rows = c.execute("""SELECT u.username, u.display_name,
+                                   (SELECT COUNT(*) FROM items i WHERE i.user_id=u.id AND i.purchased=0) AS items
+                            FROM users u JOIN connections k ON (k.a=? AND k.b=u.id) OR (k.b=? AND k.a=u.id)
+                            ORDER BY LOWER(u.display_name)""", (user_id, user_id)).fetchall()
+    return [dict(r) for r in rows]
+
+
+def users_with_email(email: str) -> list[dict]:
+    return users_by_email(email)
 
 
 def list_users() -> list[dict]:

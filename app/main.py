@@ -190,10 +190,12 @@ def check_invite(code: str, request: Request):
     key = "invite:" + _client(request)
     if accounts.too_many_attempts(key):
         raise HTTPException(429, "Too many tries. Wait a few minutes.")
-    ok = accounts.check_invite(code)
-    if not ok:
+    inv = db.get_invite(accounts.normalize_code(code))
+    if not inv:
         accounts.record_failure(key)   # stops guessing codes
-    return {"valid": ok}
+        return {"valid": False}
+    sender = db.get_user(inv["created_by"])
+    return {"valid": True, "from": sender["display_name"] if sender else None, "email": inv.get("email")}
 
 
 @app.post("/api/password/forgot")
@@ -268,10 +270,59 @@ def me(request: Request):
 
 @app.get("/api/users")
 def users(request: Request):
-    # Guests don't get a directory: they can still open a list from a link someone sent them.
-    if not current_user(request):
+    """Lists on the front page: your people (the admin sees everyone). Guests get none; links still work."""
+    viewer = current_user(request)
+    if not viewer:
         return []
-    return db.list_users()
+    if viewer["is_admin"]:
+        return [u for u in db.list_users() if u["username"] != viewer["username"]]
+    return db.people_of(viewer["id"])
+
+
+class AddPerson(BaseModel):
+    email: str
+
+
+class AcceptInvite(BaseModel):
+    code: str
+
+
+@app.get("/api/people")
+def people(request: Request):
+    user = require_user(request)
+    return {"people": db.people_of(user["id"]),
+            "invites": [i for i in accounts.list_invites(user) if not i["used_at"]]}
+
+
+@app.post("/api/people")
+def add_person(body: AddPerson, request: Request):
+    user = require_user(request)
+    key = "people:" + _client(request)
+    if accounts.too_many_attempts(key):
+        raise HTTPException(429, "Too many tries. Wait a few minutes.")
+    accounts.record_failure(key)   # counts every lookup, so emails can't be checked in bulk
+    try:
+        return accounts.add_person(user, body.email)
+    except accounts.AccountError as e:
+        raise HTTPException(400, str(e))
+
+
+@app.delete("/api/people/{username}")
+def remove_person(username: str, request: Request):
+    user = require_user(request)
+    other = db.user_by_name(username)
+    if not other or not db.disconnect(user["id"], other["id"]):
+        raise HTTPException(404, "You're not connected to them.")
+    return {"ok": True}
+
+
+@app.post("/api/invites/accept")
+def accept_invite(body: AcceptInvite, request: Request):
+    user = require_user(request)
+    sender = accounts.accept_invite(user, body.code)
+    if not sender:
+        raise HTTPException(400, "That invite has expired or was already used.")
+    return {"from": accounts.public_person(sender)}
 
 
 # ---------------------------------------------------------------- items
@@ -293,6 +344,10 @@ def get_list(username: str, request: Request):
         raise HTTPException(404, "There's no list with that name.")
     viewer = current_user(request)
     is_owner = bool(viewer and viewer["id"] == owner["id"])
+    just_connected = False
+    if viewer and not is_owner and not viewer.get("must_change_password") \
+            and not db.connected(viewer["id"], owner["id"]) and not db.removed_between(viewer["id"], owner["id"]):
+        just_connected = db.connect(viewer["id"], owner["id"])   # opened their link: you now see each other
     can_edit = is_owner or bool(viewer and viewer["is_admin"] and not viewer.get("must_change_password"))
     items = db.all_items(owner["id"])
     if not can_edit:
@@ -307,6 +362,7 @@ def get_list(username: str, request: Request):
     return {"owner": {"username": owner["username"], "display_name": owner["display_name"]},
             "effect": accounts.effect_for(owner),   # snow / confetti / None
             "is_owner": is_owner, "can_edit": can_edit, "can_claim": bool(viewer) and not is_owner,
+            "just_connected": just_connected,
             "items": out}
 
 

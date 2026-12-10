@@ -134,7 +134,12 @@ the "Fill in the details" box: the name comes from the link, you type the price 
 - **I'm getting this**: on someone else's list, signed-in people can mark an item they'll buy. Others see
   "Mom is getting this" (and the item moves to the end); the list's owner never sees anything. Guests are
   asked to sign in or create an account first. The admin can clear a claim.
+- **People**: you and your people see each other's lists. Add someone by email (connected right away if
+  they have an account, otherwise you get an invite link; signing up with it connects you). Signed-in
+  people who open your list link are connected automatically. Either person can remove the other;
+  opening the link again won't reconnect them. The admin sees everyone.
 - **Guests** (not signed in) see no list of people on the front page; links to a list still work.
+- **Views**: Large pictures, Compact, or List (no pictures), next to Sort; remembered per browser.
 - **Purchased** items are hidden from everyone but the list's owner.
 - **Account** (top right) changes your password or signs you out. Changing it signs out your other devices.
 - **Birthday** (asked at sign-up, editable under Account) makes confetti fall on that person's list during

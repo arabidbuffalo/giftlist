@@ -16,7 +16,7 @@
       <a id="allLists" class="ghost btn" href="/" data-nav hidden>All lists</a>
       <button id="refreshAll" class="ghost admin-only" title="Check all prices now">↻ Prices</button>
       <a id="myListBtn" class="ghost btn" href="/" data-nav hidden>My list</a>
-      <button id="inviteBtn" class="ghost" hidden>Invite</button>
+      <button id="inviteBtn" class="ghost" hidden>People</button>
       <button id="accountBtn" class="ghost" hidden>Account</button>
       <a id="signInBtn" class="ghost btn" href="/" data-nav hidden>Sign in</a>
     </div>
@@ -37,6 +37,11 @@
       <option value="discount">Biggest discount</option>
       <option value="new">Newest</option>
     </select>
+    <div class="views" role="radiogroup" aria-label="View">
+      <button type="button" class="ghost" data-view="large" role="radio" title="Large pictures">▦<span> Large</span></button>
+      <button type="button" class="ghost" data-view="compact" role="radio" title="Compact">☰<span> Compact</span></button>
+      <button type="button" class="ghost" data-view="list" role="radio" title="List, no pictures">≡<span> List</span></button>
+    </div>
     <span id="count" class="muted"></span>
   </div>
   </div>
@@ -91,7 +96,7 @@
     <p>Signed in as <b id="whoami"></b>.</p>
     <div class="row-btns">
       <a class="btn" id="openMine" href="/" data-nav>Open my list</a>
-      <button type="button" class="ghost" id="inviteBtn2">Invite someone</button>
+      <button type="button" class="ghost" id="inviteBtn2">People</button>
     </div>
   </section>
   <section class="panel">
@@ -230,9 +235,15 @@
 
 <dialog id="inviteDlg">
   <div class="dlg-body">
-    <h2>Invite someone</h2>
-    <p class="muted small">Each code makes one account and works for 7 days.</p>
+    <h2>People</h2>
+    <p class="muted small">You and your people see each other's lists. Add someone by email: if they already
+      have an account you're connected right away, otherwise you'll get an invite link to send them.</p>
+    <form id="addPersonForm" class="add-person">
+      <input name="email" type="email" placeholder="Their email address" autocomplete="off" autocapitalize="none" required>
+      <button>Add</button>
+    </form>
     <div id="newInvite" hidden>
+      <p class="small" id="newInviteFor"></p>
       <div class="invite-code" id="inviteCode"></div>
       <p class="small muted" id="inviteLinkText"></p>
       <div class="row-btns">
@@ -241,8 +252,10 @@
       </div>
     </div>
     <p class="status" id="inviteStatus" hidden></p>
-    <button type="button" id="makeInvite">Create an invite</button>
-    <h3 class="small" id="invitesHeading" hidden>Your invites</h3>
+    <a href="#" class="small link" id="makeInvite">No email? Make an invite link instead</a>
+    <h3 class="small" id="peopleHeading">Your people</h3>
+    <ul class="invite-list" id="peopleList"></ul>
+    <h3 class="small" id="invitesHeading" hidden>Waiting to join</h3>
     <ul class="invite-list" id="inviteList"></ul>
     <div class="dlg-actions"><button type="button" class="ghost" data-close>Done</button></div>
   </div>

@@ -68,7 +68,7 @@ def pretty_code(code: str) -> str:
     return f"{code[:4]}-{code[4:]}"
 
 
-def create_invite(user: dict) -> dict:
+def create_invite(user: dict, email: str | None = None) -> dict:
     if not ALLOW_SIGNUP:
         raise AccountError("New accounts are turned off on this site, so invites can't be used right now.")
     open_invites = [i for i in db.user_invites(user["id"]) if not i["used_at"]]
@@ -76,8 +76,40 @@ def create_invite(user: dict) -> dict:
         raise AccountError(f"You have {MAX_OPEN_INVITES} unused invites. Cancel one before making another.")
     code = "".join(secrets.choice(_INVITE_ALPHABET) for _ in range(8))
     expires = (datetime.now(timezone.utc) + timedelta(days=INVITE_DAYS)).isoformat(timespec="seconds")
-    db.add_invite(code, user["id"], expires)
+    db.add_invite(code, user["id"], expires, email)
     return {"code": pretty_code(code), "expires_at": expires}
+
+
+# ---------------------------------------------------------------- people (connections)
+
+def add_person(user: dict, email: str) -> dict:
+    """Add someone to your people by email: connect now if they have an account, otherwise make an invite."""
+    email = clean_email(email)
+    if not email:
+        raise AccountError("Type their email address.")
+    matches = [u for u in db.users_by_email(email) if u["id"] != user["id"]]
+    if matches:
+        for u in matches:
+            db.connect(user["id"], u["id"])
+        return {"added": [public_person(u) for u in matches]}
+    if user.get("email") and user["email"].lower() == email.lower():
+        raise AccountError("That's your own email.")
+    return {"invite": create_invite(user, email)}
+
+
+def accept_invite(user: dict, code: str) -> dict | None:
+    """A signed-in person opened an invite link: connect them to whoever sent it."""
+    inv = db.get_invite(normalize_code(code))
+    if not inv:
+        return None
+    if inv["created_by"] != user["id"]:
+        db.connect(user["id"], inv["created_by"])
+        db.use_invite(inv["code"], user["id"])
+    return db.get_user(inv["created_by"])
+
+
+def public_person(u: dict) -> dict:
+    return {"username": u["username"], "display_name": u["display_name"]}
 
 
 def list_invites(user: dict) -> list[dict]:

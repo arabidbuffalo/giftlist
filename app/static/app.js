@@ -65,6 +65,8 @@ function card(it) {
     ${sale ? `<span class="ribbon">SALE${it.percent_off ? ` −${it.percent_off}%` : ""}</span>` : ""}
     <div class="body">
       <a class="name" href="${esc(it.track_url)}" target="_blank" rel="noopener" title="${esc(it.name)}">${esc(it.name || it.store)}</a>
+      ${pr.label || (sale && it.percent_off) ? `<div class="tags">${pr.label ? `<span class="prio-inline prio-${it.priority}">${pr.icon} ${pr.label}</span>` : ""}${
+        sale && it.percent_off ? `<span class="sale-inline">SALE −${it.percent_off}%</span>` : ""}</div>` : ""}
       ${it.notes ? `<div class="notes">${esc(it.notes)}</div>` : ""}
       ${oos}${stale}${handNote}
       <div class="price-row">
@@ -88,6 +90,21 @@ const PRIORITY = [
   { icon: "★", label: "Top pick" },
 ];
 const byPriority = (a, b) => (b.priority || 0) - (a.priority || 0) || b.id - a.id;
+
+// ---- view: large pictures / compact / list (remembered in this browser)
+const VIEWS = ["large", "compact", "list"];
+function getView() { try { const v = localStorage.getItem("gl_view"); return VIEWS.includes(v) ? v : "large"; } catch { return "large"; } }
+function setView(v) {
+  try { localStorage.setItem("gl_view", v); } catch {}
+  applyView();
+}
+function applyView() {
+  const v = getView();
+  for (const g of [$("#grid"), $("#purchasedGrid")]) { g.classList.remove(...VIEWS.map(x => `view-${x}`)); g.classList.add(`view-${v}`); }
+  document.querySelectorAll("[data-view]").forEach(b => b.setAttribute("aria-checked", b.dataset.view === v));
+}
+document.querySelectorAll("[data-view]").forEach(b => b.addEventListener("click", () => setView(b.dataset.view)));
+applyView();
 
 function render() {
   const saleOnly = $("#saleOnly").checked, sort = $("#sort").value;
@@ -236,9 +253,21 @@ function route() {
   if (location.pathname === "/join") {               // invite link: open sign-up with the code filled in
     const code = new URLSearchParams(location.search).get("code") || "";
     history.replaceState(null, "", "/");
-    return showLanding().then(() => {
-      if (state.me) return;
-      showAuthForm("signup"); $("#signupForm").invite.value = code; $("#signupForm").display_name.focus();
+    if (state.me) {                                   // already have an account: just connect
+      return api("/api/invites/accept", { method: "POST", body: { code } })
+        .then(r => { state.flash = `You and ${r.from.display_name} are now connected.`; go(`/u/${r.from.username}`); })
+        .catch(x => { state.flash = x.message; go(`/u/${state.me.username}`); });
+    }
+    return showLanding().then(async () => {
+      showAuthForm("signup"); const f = $("#signupForm"); f.invite.value = code; f.display_name.focus();
+      try {
+        const inv = await api(`/api/invites/check/${encodeURIComponent(code)}`);
+        if (inv.valid) {
+          if (inv.email && !f.email.value) f.email.value = inv.email;
+          $("#signupForm .status").className = "status"; $("#signupForm .status").hidden = false;
+          $("#signupForm .status").textContent = `${inv.from || "Someone"} invited you. Make an account to see each other's lists.`;
+        }
+      } catch {}
     });
   }
   const m = location.pathname.match(/^\/u\/([^/]+)/);
@@ -269,7 +298,7 @@ function setHeader(onList) {
   $("#myListBtn").hidden = !me || mine || !onList;
   if (me) $("#myListBtn").href = `/u/${me.username}`;
   $("#accountBtn").hidden = !me;
-  $("#inviteBtn").hidden = !me || !state.signup.open || !onList;
+  $("#inviteBtn").hidden = !me || !onList;
   $("#signInBtn").hidden = !!me || !onList;
 }
 
@@ -312,6 +341,8 @@ async function showList(username) {
   document.body.classList.toggle("admin", state.admin);
   const title = `${possessive(data.owner.display_name)} Wishlist`;
   setPage(title, data.effect);
+  if (state.flash) { setStatus(esc(state.flash)); state.flash = null; }
+  else if (data.just_connected) setStatus(`You and ${esc(data.owner.display_name)} are now connected: you'll see each other's lists.`);
   setHeader(true);
   render();
 }
@@ -563,39 +594,53 @@ $("#resetRequests").addEventListener("click", async e => {
   }
 });
 
-// invites
+// people: add by email, invite links, remove
 async function openInvites() {
-  $("#newInvite").hidden = true; $("#inviteStatus").hidden = true;
-  $("#makeInvite").textContent = "Create an invite"; $("#makeInvite").className = "";
+  $("#newInvite").hidden = true; $("#inviteStatus").hidden = true; $("#addPersonForm").reset();
+  $("#makeInvite").hidden = !state.signup.open;
   $("#inviteDlg").showModal(); await loadInvites();
 }
 async function loadInvites() {
-  const list = await api("/api/invites");
-  $("#invitesHeading").hidden = !list.length;
-  $("#inviteList").innerHTML = list.map(i => i.used_at
-    ? `<li><code>${esc(i.code)}</code> <span class="muted small">used by ${esc(i.used_by_name || "someone")}</span></li>`
-    : `<li><code>${esc(i.code)}</code> <span class="muted small">expires ${new Date(i.expires_at).toLocaleDateString()}</span>
-         <button type="button" class="ghost small-btn" data-cancel="${esc(i.code)}">Cancel</button></li>`).join("");
+  const r = await api("/api/people");
+  $("#peopleList").innerHTML = r.people.length
+    ? r.people.map(p => `<li><a href="/u/${encodeURIComponent(p.username)}" data-nav>${esc(p.display_name)}</a>
+        <span class="muted small">${p.items} ${p.items === 1 ? "idea" : "ideas"}</span>
+        <button type="button" class="ghost small-btn" data-remove="${esc(p.username)}" data-name="${esc(p.display_name)}">Remove</button></li>`).join("")
+    : `<li class="muted small">No one yet. Add someone above, or open a list link someone sent you.</li>`;
+  $("#invitesHeading").hidden = !r.invites.length;
+  $("#inviteList").innerHTML = r.invites.map(i => `<li><code>${esc(i.code)}</code>
+      <span class="muted small">${i.email ? esc(i.email) + " · " : ""}expires ${new Date(i.expires_at).toLocaleDateString()}</span>
+      <button type="button" class="ghost small-btn" data-cancel="${esc(i.code)}">Cancel</button></li>`).join("");
 }
 const inviteLink = code => `${location.origin}/join?code=${encodeURIComponent(code)}`;
+function showInvite(inv, email) {
+  state.lastInvite = inv.code;
+  $("#newInviteFor").textContent = email ? `${email} doesn't have an account yet. Send them this invite:` : "Send this invite:";
+  $("#inviteCode").textContent = inv.code; $("#inviteLinkText").textContent = inviteLink(inv.code);
+  $("#newInvite").hidden = false; $("#shareInvite").hidden = !navigator.share;
+}
 $("#inviteBtn").addEventListener("click", openInvites);
 $("#inviteBtn2").addEventListener("click", openInvites);
-$("#makeInvite").addEventListener("click", async () => {
-  const st = $("#inviteStatus"); st.hidden = true;
+$("#addPersonForm").addEventListener("submit", async e => {
+  e.preventDefault(); const f = e.target, st = $("#inviteStatus"), email = f.email.value.trim();
+  st.hidden = true; $("#newInvite").hidden = true;
   try {
-    const inv = await api("/api/invites", { method: "POST" });
-    state.lastInvite = inv.code;
-    $("#inviteCode").textContent = inv.code; $("#inviteLinkText").textContent = inviteLink(inv.code);
-    $("#newInvite").hidden = false; $("#shareInvite").hidden = !navigator.share;
-    $("#makeInvite").textContent = "Create another invite"; $("#makeInvite").className = "ghost";
-    await loadInvites();
-  } catch (e) { st.className = "status error"; st.textContent = e.message; st.hidden = false; }
+    const r = await api("/api/people", { method: "POST", body: { email } });
+    if (r.added) { st.className = "status"; st.textContent = `✓ Connected with ${r.added.map(p => p.display_name).join(", ")}.`; st.hidden = false; }
+    else showInvite(r.invite, email);
+    f.reset(); await loadInvites();
+  } catch (x) { st.className = "status error"; st.textContent = x.message; st.hidden = false; }
+});
+$("#makeInvite").addEventListener("click", async e => {
+  e.preventDefault(); const st = $("#inviteStatus"); st.hidden = true;
+  try { showInvite(await api("/api/invites", { method: "POST" })); await loadInvites(); }
+  catch (x) { st.className = "status error"; st.textContent = x.message; st.hidden = false; }
 });
 $("#shareInvite").addEventListener("click", async () => {
   const code = state.lastInvite;
   try {
-    await navigator.share({ title: "Make a wishlist", url: inviteLink(code),
-      text: `Make your own wishlist so we can see what you'd like! Your invite code is ${code}.` });
+    await navigator.share({ title: "Join my wishlist", url: inviteLink(code),
+      text: `Join me on our wishlist site so we can see each other's lists! Your invite code is ${code}.` });
   } catch {}
 });
 $("#copyInvite").addEventListener("click", async () => {
@@ -610,6 +655,15 @@ $("#inviteList").addEventListener("click", async e => {
   await api(`/api/invites/${encodeURIComponent(code)}`, { method: "DELETE" });
   if (code === state.lastInvite) $("#newInvite").hidden = true;
   loadInvites();
+});
+$("#peopleList").addEventListener("click", async e => {
+  const u = e.target.dataset?.remove;
+  if (u) {
+    if (!confirm(`Remove ${e.target.dataset.name}? You'll stop seeing each other's lists. You can add them again later.`)) return;
+    await api(`/api/people/${encodeURIComponent(u)}`, { method: "DELETE" });
+    return loadInvites();
+  }
+  if (e.target.closest("a[data-nav]")) $("#inviteDlg").close();
 });
 
 // account dialog
@@ -680,7 +734,7 @@ async function init() {
   state.signup = me.signup;
   if (me.user?.must_change_password) { await route(); return askNewPassword(); }
   $("#inviteField").hidden = !me.signup.invite_required; $("#inviteField").required = me.signup.invite_required;
-  $("#inviteBtn2").hidden = !me.signup.open;
+
   state.emailReset = me.email_reset;
   await route();
 }

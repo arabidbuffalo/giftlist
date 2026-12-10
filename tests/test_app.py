@@ -216,8 +216,9 @@ def test_accounts_and_separate_lists(monkeypatch):
         assert guest.get("/api/lists/alice").json()["is_owner"] is False
         assert alice.get("/api/lists/alice").json()["is_owner"] is True
         assert guest.get("/api/lists/nobody").status_code == 404
+        bob.get("/api/lists/alice")                                 # opening her link connects them
         names = {u["username"]: u["items"] for u in bob.get("/api/users").json()}
-        assert names["alice"] == 1 and names["bob"] == 1
+        assert names == {"alice": 1}                                 # your own list has its own button
         # nobody can change someone else's items
         iid = a_item["id"]
         for c in (bob, guest):
@@ -869,5 +870,80 @@ def test_guests_get_no_directory(tmp_path, monkeypatch):
     with TestClient(app) as c, TestClient(app) as guest:
         signup(c, "dirperson")
         assert guest.get("/api/users").json() == []
-        assert [u["username"] for u in c.get("/api/users").json()] == ["dirperson"]
+        assert c.get("/api/users").json() == []                     # nobody connected yet (and you are not listed)
         assert guest.get("/api/lists/dirperson").status_code == 200          # links still work
+
+
+def test_people_connections(tmp_path, monkeypatch):
+    from fastapi.testclient import TestClient
+    from app import accounts
+    from app.main import app
+    monkeypatch.setattr(db, "DB_PATH", str(tmp_path / "people.db"))
+    monkeypatch.setattr(accounts, "REQUIRE_INVITE", True)
+    def names(c): return sorted(u["username"] for u in c.get("/api/users").json())
+    with TestClient(app) as admin, TestClient(app) as trey, TestClient(app) as mom, \
+         TestClient(app) as gf, TestClient(app) as bro, TestClient(app) as guest:
+        signup(admin, "boss")                                                     # first account, no code needed
+        def invited(client, name, by, email=""):
+            code = by.post("/api/invites").json()["code"]
+            r = client.post("/api/signup", json={"username": name, "display_name": name.title(), "password": "secret1",
+                                                 "invite": code, "email": email})
+            assert r.status_code == 200, r.text
+        invited(trey, "trey", admin, "trey@x.io")
+        invited(mom, "mom", trey, "mom@x.io")                                     # signing up with Trey's invite connects them
+        invited(gf, "gf", trey, "gf@x.io")
+        invited(bro, "bro", gf)                                                   # girlfriend's brother
+        assert names(mom) == ["trey"]                                             # Mom doesn't see the girlfriend's brother
+        assert names(bro) == ["gf"] and names(gf) == ["bro", "trey"]
+        assert names(trey) == ["boss", "gf", "mom"]
+        assert len(names(admin)) == 4                                             # the admin sees everyone
+        assert guest.get("/api/users").json() == []
+        # add by email: existing account -> connected right away (both ways)
+        r = mom.post("/api/people", json={"email": "GF@x.io"}).json()
+        assert r["added"][0]["username"] == "gf" and "mom" in names(gf)
+        # add by email: no account -> invite tied to that email, prefilled, connects on sign-up
+        r = mom.post("/api/people", json={"email": "aunt@x.io"}).json()
+        code = r["invite"]["code"]
+        chk = guest.get(f"/api/invites/check/{code}").json()
+        assert chk == {"valid": True, "from": "Mom", "email": "aunt@x.io"}
+        assert mom.post("/api/people", json={"email": "not-an-email"}).status_code == 400
+        assert mom.post("/api/people", json={"email": "mom@x.io"}).status_code == 400   # yourself
+        r = guest.post("/api/signup", json={"username": "aunt", "password": "secret1", "invite": code, "email": "aunt@x.io"})
+        assert r.status_code == 200 and "aunt" in names(mom)
+        # an existing account opening an invite link just connects
+        code2 = bro.post("/api/invites").json()["code"]
+        assert trey.post("/api/invites/accept", json={"code": code2}).json()["from"]["username"] == "bro"
+        assert "trey" in names(bro)
+        assert trey.post("/api/invites/accept", json={"code": code2}).status_code == 400   # used up
+        # opening someone's list link connects you
+        lst = bro.get("/api/lists/mom").json()
+        assert lst["just_connected"] is True and "bro" in names(mom)
+        assert bro.get("/api/lists/mom").json()["just_connected"] is False
+        # removing: either side; opening the link again doesn't reconnect
+        assert mom.delete("/api/people/bro").status_code == 200
+        assert "bro" not in names(mom) and "mom" not in names(bro)
+        assert bro.get("/api/lists/mom").json()["just_connected"] is False and "bro" not in names(mom)
+        assert mom.delete("/api/people/bro").status_code == 404
+        # leaving someone else's list works the same way
+        assert gf.delete("/api/people/mom").status_code == 200 and "gf" not in names(mom)
+        # adding them back on purpose reconnects
+        mom.post("/api/people", json={"email": "gf@x.io"})
+        assert "gf" in names(mom)
+        people = mom.get("/api/people").json()
+        assert {p["username"] for p in people["people"]} == set(names(mom)) and isinstance(people["invites"], list)
+
+
+def test_existing_accounts_connected_to_their_inviter(tmp_path, monkeypatch):
+    import sqlite3
+    path = tmp_path / "old.db"
+    monkeypatch.setattr(db, "DB_PATH", str(path))
+    db.init()
+    with db.conn() as c:   # pretend this database is from before connections existed
+        c.execute("DROP TABLE connections")
+        for i, (name, inv) in enumerate([("boss", None), ("trey", 1), ("mom", 2), ("stranger", 1)], start=1):
+            c.execute("INSERT INTO users (id, username, display_name, password_hash, created_at, invited_by) VALUES (?,?,?,?,?,?)",
+                      (i, name, name, "x", db.now(), inv))
+    db.init()
+    assert [p["username"] for p in db.people_of(2)] == ["boss", "mom"]
+    assert [p["username"] for p in db.people_of(3)] == ["trey"]
+    assert [p["username"] for p in db.people_of(4)] == ["boss"]
