@@ -1075,7 +1075,8 @@ def test_white_elephant_in_person(tmp_path, monkeypatch):
         cl = {ids["Ann"]: a, ids["Ben"]: b, ids["Cat"]: c}
         o = [p["id"] for p in x["order"]]
         p1, p2, p3 = (cl[i] for i in o)
-        assert p2.post(f"/api/exchanges/{eid}/open", json={}).status_code == 400   # not your turn
+        bystander = next(cl[i] for i in o[1:] if cl[i] is not a)                   # not the host, not up
+        assert bystander.post(f"/api/exchanges/{eid}/open", json={}).status_code == 400   # not your turn
         x = p1.post(f"/api/exchanges/{eid}/open", json={"title": "Socks"}).json()
         assert x["actor"]["id"] == o[1] and x["gifts"][0]["title"] == "Socks"
         socks = x["gifts"][0]["id"]
